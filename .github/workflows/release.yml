@@ -1,0 +1,159 @@
+# Builds ready-to-install packages and publishes them as a GitHub Release.
+#
+# To release: set the version in server/internal/api/api.go (const Version) and
+# client/CMakeLists.txt (project VERSION), commit, then push a matching tag:
+#   git tag v0.5.0 && git push origin v0.5.0
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    name: Check version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches the version in the code
+        if: github.ref_type == 'tag'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          server="$(sed -n 's/^const Version = "\(.*\)"$/\1/p' server/internal/api/api.go)"
+          client="$(sed -n 's/^project(ipvexa VERSION \([0-9.]*\).*/\1/p' client/CMakeLists.txt)"
+          echo "tag=$tag server=$server client=$client"
+          if [ "$tag" != "$server" ] || [ "$tag" != "$client" ]; then
+            echo "::error::Tag v$tag does not match api.go ($server) and CMakeLists.txt ($client). Update both, commit, and tag again."
+            exit 1
+          fi
+
+  linux-deb:
+    name: Linux .deb (${{ matrix.arch }})
+    needs: check-version
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Qt 6.5+ is needed; Ubuntu 26.04 has it. The packages install on Ubuntu 26.04 and newer.
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install build tools, Qt and FFmpeg
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+            git ca-certificates curl cmake ninja-build pkg-config build-essential dpkg-dev \
+            qt6-base-dev qt6-declarative-dev qt6-multimedia-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libva-dev
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # build-deb.sh numbers builds by commit count
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Build packages
+        run: ./scripts/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  server-binaries:
+    name: Server binaries
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Build
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p ../dist
+          for target in linux/amd64 linux/arm64 darwin/arm64; do
+            os="${target%/*}"; arch="${target#*/}"
+            name="ipvexa-server_${version}_${os}_${arch}"
+            mkdir -p "/tmp/$name"
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "/tmp/$name/ipvexa-server" ./cmd/ipvexa-server
+            cp ../LICENSE "/tmp/$name/"
+            tar -C /tmp -czf "../dist/$name.tar.gz" "$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-binaries
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  macos-app:
+    name: macOS app (Apple silicon)
+    needs: check-version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Qt, FFmpeg and Ninja
+        run: brew install qt ffmpeg ninja
+      - name: Build
+        run: |
+          cmake -S client -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -Wno-dev
+          cmake --build build
+      - name: Bundle Qt and FFmpeg into the app
+        run: |
+          "$(brew --prefix qt)/bin/macdeployqt" build/IPvexa.app -qmldir=client/qml -always-overwrite
+          # Not notarized: an ad-hoc signature lets macOS open it after right-click > Open.
+          codesign --force --deep --sign - build/IPvexa.app
+      - name: Make the disk image
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist dmg
+          cp -R build/IPvexa.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname IPvexa -srcfolder dmg -ov -format UDZO "dist/IPvexa_${version}_macos_arm64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [linux-deb, server-binaries, macos-app]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "IPvexa ${GITHUB_REF_NAME#v}" \
+            --generate-notes

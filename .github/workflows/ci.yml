@@ -1,0 +1,94 @@
+# Builds IPvexa and runs its tests on every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server (Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Check formatting
+        working-directory: server
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+      - name: Vet
+        working-directory: server
+        run: go vet ./...
+      - name: Test
+        working-directory: server
+        run: go test -race ./...
+      - name: Build for Linux and macOS
+        working-directory: server
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=linux  GOARCH=amd64 go build -o /dev/null ./cmd/ipvexa-server
+          GOOS=linux  GOARCH=arm64 go build -o /dev/null ./cmd/ipvexa-server
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/ipvexa-server
+
+  client-linux:
+    name: Desktop app (Linux)
+    runs-on: ubuntu-latest
+    # The app needs Qt 6.5 or newer; Ubuntu 26.04 has it, the runner's own Ubuntu may not.
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install build tools, Qt and FFmpeg
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+            git ca-certificates cmake ninja-build pkg-config build-essential \
+            qt6-base-dev qt6-declarative-dev qt6-multimedia-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libva-dev
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -S client -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-dev
+      - name: Build app and tests
+        run: cmake --build build --target ipvexa layout_tests pacer_tests
+      - name: Layout engine tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ./build/layout_tests
+      - name: Live pacer tests
+        run: ./build/pacer_tests
+
+  client-macos:
+    name: Desktop app (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Qt, FFmpeg and Ninja
+        run: brew install qt ffmpeg ninja
+      - name: Configure
+        run: cmake -S client -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -Wno-dev
+      - name: Build app and tests
+        run: cmake --build build --target ipvexa layout_tests pacer_tests
+      - name: Layout engine tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ./build/layout_tests
+      - name: Live pacer tests
+        run: ./build/pacer_tests
