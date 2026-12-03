@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -52,6 +54,10 @@ func (s *Server) fmp4(w http.ResponseWriter, r *http.Request) {
 func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream string, out []string, contentType string) {
 	id, _ := pathID(r)
 	t := queryInt(r, "t", 0)
+	// Its own context: ffmpeg is stopped as soon as the viewer stops taking video,
+	// even while the connection is still open.
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
 	var cmd *exec.Cmd
 	if t > 0 {
 		if !currentUser(r).Effective().Playback {
@@ -70,7 +76,7 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 		speed := min(max(queryInt(r, "speed", 1), 1), 16)
 		args := append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-readrate", strconv.FormatInt(speed, 10),
 			"-f", "concat", "-safe", "0", "-i", list}, out...)
-		cmd = exec.CommandContext(r.Context(), s.FFmpeg, args...)
+		cmd = exec.CommandContext(ctx, s.FFmpeg, args...)
 	} else {
 		hub := s.Cams.Hub(id, stream)
 		if hub == nil {
@@ -81,7 +87,7 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 		defer sub.Close()
 		args := append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", hubInput[0], hubInput[1], hubInput[2], hubInput[3],
 			"-fflags", "+genpts+discardcorrupt+nobuffer", "-f", "mpegts", "-i", "pipe:0"}, out...)
-		cmd = exec.CommandContext(r.Context(), s.FFmpeg, args...)
+		cmd = exec.CommandContext(ctx, s.FFmpeg, args...)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			writeErr(w, 500, err.Error())
@@ -91,7 +97,7 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 			defer stdin.Close()
 			for {
 				select {
-				case <-r.Context().Done():
+				case <-ctx.Done():
 					return
 				case b, ok := <-sub.C:
 					if !ok {
@@ -117,22 +123,10 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(200)
-	fl, _ := w.(http.Flusher)
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := stdout.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				break
-			}
-			if fl != nil {
-				fl.Flush()
-			}
-		}
-		if err != nil { // EOF or the viewer left
-			break
-		}
-	}
+	viewer := newStreamOut(w)
+	defer viewer.Done()
+	io.CopyBuffer(viewer, stdout, make([]byte, 32*1024)) // until EOF or the viewer leaves or stalls
+	stop()
 	cmd.Wait()
 }
 

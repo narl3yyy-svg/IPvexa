@@ -47,7 +47,8 @@ type Server struct {
 	// AI is the object detector (optional).
 	AI *ai.Engine
 
-	ptz ptzHub
+	ptz   ptzHub
+	snaps snapCache
 }
 
 type ctxKey struct{}
@@ -518,7 +519,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(200)
-	fl, _ := w.(http.Flusher)
+	out := newStreamOut(w)
+	defer out.Done()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -527,11 +529,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if _, err := w.Write(b); err != nil {
+			if _, err := out.Write(b); err != nil {
 				return
-			}
-			if fl != nil {
-				fl.Flush()
 			}
 		}
 	}
@@ -566,6 +565,14 @@ var hubInput = [4]string{"-probesize", "1000000", "-analyzeduration", "500000"}
 
 // LiveJPEG grabs the next decodable frame of a camera's live stream as a JPEG.
 func (s *Server) LiveJPEG(ctx context.Context, id int64, stream string) ([]byte, error) {
+	if s.Cams.Hub(id, stream) == nil {
+		return nil, errors.New("camera not running")
+	}
+	return s.snaps.get(ctx, snapKey{id, stream}, func(ctx context.Context) ([]byte, error) { return s.grabJPEG(ctx, id, stream) })
+}
+
+// grabJPEG decodes one picture from the camera's live stream.
+func (s *Server) grabJPEG(ctx context.Context, id int64, stream string) ([]byte, error) {
 	hub := s.Cams.Hub(id, stream)
 	if hub == nil {
 		return nil, errors.New("camera not running")
@@ -774,7 +781,12 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request) {
 	args = append(args, "-copyts", "-output_ts_offset", strconv.Itoa(tsOffset),
 		"-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", "pipe:1")
 
-	cmd := exec.CommandContext(r.Context(), s.FFmpeg, args...)
+	// Its own context: ffmpeg is stopped as soon as the viewer stops taking video,
+	// even while the connection is still open (it would otherwise block on its
+	// output forever).
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
+	cmd := exec.CommandContext(ctx, s.FFmpeg, args...)
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -794,22 +806,10 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ipvexa-Run-End", strconv.FormatInt(runEnd, 10))
 	w.Header().Set("X-Ipvexa-Open", strconv.FormatBool(last.end == 0))
 	w.WriteHeader(200)
-	fl, _ := w.(http.Flusher)
-	buf := make([]byte, 64*1024)
-	for {
-		n, err := stdout.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				break
-			}
-			if fl != nil {
-				fl.Flush()
-			}
-		}
-		if err != nil {
-			break
-		}
-	}
+	out := newStreamOut(w)
+	defer out.Done()
+	io.CopyBuffer(out, stdout, make([]byte, 64*1024))
+	stop()
 	cmd.Wait()
 	if msg := strings.TrimSpace(stderr.String()); msg != "" && r.Context().Err() == nil {
 		slog.Debug("playback ffmpeg", "camera", id, "msg", msg)

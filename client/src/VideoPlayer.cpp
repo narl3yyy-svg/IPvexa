@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QElapsedTimer>
+#include <QThread>
 #include <QLibrary>
 #include <QAbstractVideoBuffer>
 #include <QVideoFrameFormat>
@@ -345,7 +346,13 @@ SessionResult runSession(VideoPlayer *p, Interrupt *intr, const QString &url, bo
         dec->opaque = &hw;
         dec->get_format = pickFormat;
     } else {
-        dec->thread_count = 0; // auto
+        // "Auto" starts one thread per core (up to 16), and with frame threading each
+        // thread keeps its own decoded pictures: on a big CPU that is well over 50 MB
+        // per tile for nothing, as a layout's tiles already decode in parallel. A few
+        // threads per tile are plenty; more only for 4K.
+        const int pixels = st->codecpar->width * st->codecpar->height;
+        const int want = pixels > 1920 * 1088 ? 8 : pixels > 1280 * 720 ? 4 : 2;
+        dec->thread_count = std::max(1, std::min(want, QThread::idealThreadCount()));
     }
     if (live) {
         dec->flags |= AV_CODEC_FLAG_LOW_DELAY;
@@ -435,11 +442,17 @@ SessionResult runSession(VideoPlayer *p, Interrupt *intr, const QString &url, bo
     // Live: a reader thread takes packets off the network the moment they arrive and
     // notes when, so the pacer knows real arrival times even while frames wait to be
     // shown, and the server never sees a slow viewer.
+    // The queue is capped: if decoding falls far behind (more cameras than this
+    // computer can decode), packets would otherwise pile up in memory. Past the cap
+    // the session ends and reconnects at real time.
+    constexpr size_t kMaxQueuedBytes = 32u << 20;
     struct {
         std::mutex m;
         std::condition_variable cv;
         std::deque<AVPacket *> q;
+        size_t bytes = 0;
         bool done = false;
+        bool overflow = false;
     } lq;
     std::thread reader;
     if (live) {
@@ -456,6 +469,12 @@ SessionResult runSession(VideoPlayer *p, Interrupt *intr, const QString &url, bo
                 }
                 pk->opaque = reinterpret_cast<void *>(intptr_t(steady.elapsed()));
                 std::lock_guard<std::mutex> l(lq.m);
+                if (lq.bytes + size_t(pk->size) > kMaxQueuedBytes) {
+                    av_packet_free(&pk);
+                    lq.overflow = true;
+                    break;
+                }
+                lq.bytes += size_t(pk->size);
                 lq.q.push_back(pk);
                 lq.cv.notify_one();
             }
@@ -469,10 +488,14 @@ SessionResult runSession(VideoPlayer *p, Interrupt *intr, const QString &url, bo
             return av_read_frame(fmt, pkt) >= 0;
         std::unique_lock<std::mutex> l(lq.m);
         lq.cv.wait(l, [&] { return !lq.q.empty() || lq.done; });
-        if (lq.q.empty())
+        if (lq.q.empty() || lq.overflow) {
+            if (lq.overflow)
+                qWarning("camera %d: decoding can't keep up; reconnecting at real time", p->cameraId());
             return false;
+        }
         AVPacket *pk = lq.q.front();
         lq.q.pop_front();
+        lq.bytes -= size_t(pk->size);
         l.unlock();
         // Decoding can't keep up at all (20 s behind): reconnect at real time instead.
         if (steady.elapsed() - qint64(reinterpret_cast<intptr_t>(pk->opaque)) > 20000) {
@@ -631,7 +654,7 @@ void VideoPlayer::setCameraId(int id)
     emit cameraIdChanged();
     stopThread();
     clearPicture(); // don't show the previous camera's picture
-    restart();
+    scheduleRestart();
 }
 
 void VideoPlayer::setStream(const QString &s)
@@ -640,7 +663,7 @@ void VideoPlayer::setStream(const QString &s)
         return;
     m_stream = s;
     emit streamChanged();
-    restart(); // playback also switches between the recorded main and low-quality streams
+    scheduleRestart(); // playback also switches between the recorded main and low-quality streams
 }
 
 void VideoPlayer::setLive(bool l)
@@ -649,7 +672,7 @@ void VideoPlayer::setLive(bool l)
         return;
     m_live = l;
     emit liveChanged();
-    restart();
+    scheduleRestart();
 }
 
 void VideoPlayer::setLiveBufferMs(int ms)
@@ -665,7 +688,7 @@ void VideoPlayer::setActive(bool a)
         return;
     m_active = a;
     emit activeChanged();
-    restart();
+    scheduleRestart();
 }
 
 void VideoPlayer::stopThread()
@@ -684,6 +707,22 @@ void VideoPlayer::clearPicture()
 {
     if (m_sink)
         m_sink->setVideoFrame(QVideoFrame());
+}
+
+// Properties usually change several at a time (a new tile gets its camera, stream,
+// live and active settings one after another; going live or to playback changes
+// two). Each change stops the current stream at once, but the new one starts only
+// once, after all of them, instead of connecting to the server for each.
+void VideoPlayer::scheduleRestart()
+{
+    stopThread();
+    if (m_restartQueued)
+        return;
+    m_restartQueued = true;
+    QMetaObject::invokeMethod(this, [this]() {
+        m_restartQueued = false;
+        restart();
+    }, Qt::QueuedConnection);
 }
 
 void VideoPlayer::restart()

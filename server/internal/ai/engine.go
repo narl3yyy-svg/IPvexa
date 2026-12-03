@@ -37,6 +37,7 @@ type Engine struct {
 	model string
 	err   string
 	input []float32
+	out   []float32 // the model's output, reused for every picture
 
 	runs  int
 	total time.Duration
@@ -135,7 +136,7 @@ func (e *Engine) load(o *ortLib, model string, threads int) (time.Duration, erro
 	var took time.Duration
 	for i := 0; i < 3; i++ { // the first run warms up
 		t := time.Now()
-		_, dims, err := s.run(input, shape)
+		_, dims, err := s.run(input, shape, nil)
 		if err != nil {
 			s.close()
 			return 0, fmt.Errorf("the model doesn't run: %w", err)
@@ -191,10 +192,11 @@ func (e *Engine) Detect(f Frame) ([]Object, error) {
 	defer e.mu.Unlock()
 	t := time.Now()
 	scale := prepare(f, e.size, e.input)
-	out, _, err := e.sess.run(e.input, []int64{1, 3, int64(e.size), int64(e.size)})
+	out, _, err := e.sess.run(e.input, []int64{1, 3, int64(e.size), int64(e.size)}, e.out)
 	if err != nil {
 		return nil, err
 	}
+	e.out = out
 	e.runs++
 	e.total += time.Since(t)
 	return decode(out, e.size, scale, f.W, f.H, MinScore), nil

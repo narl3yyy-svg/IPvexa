@@ -176,6 +176,11 @@ func main() {
 		Addr:              *listen,
 		Handler:           apiServer.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Keep-alive connections nobody uses are closed, so browsers, phones and
+		// apps that went away don't each hold a connection open for ever.
+		IdleTimeout: 2 * time.Minute,
+		// No overall write timeout: live video and the alert feed are endless
+		// responses. Their handlers put a deadline on each write instead.
 	}
 	go func() {
 		<-ctx.Done()

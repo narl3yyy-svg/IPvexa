@@ -59,6 +59,7 @@ type objectGate struct {
 	mu       sync.Mutex
 	frame    ai.Frame
 	frameAt  int64
+	using    []byte // picture the detector is reading right now (not to be reused)
 	moves    []move
 	seen     []sighting
 	active   bool // a motion event is waiting or open
@@ -89,13 +90,25 @@ func newObjectGate(eng *ai.Engine, setting string) *objectGate {
 // filtering reports whether motion events wait for a wanted object.
 func (g *objectGate) filtering() bool { return g != nil && g.want != nil }
 
-func (g *objectGate) setFrame(f ai.Frame) {
+// setFrame makes f the latest picture. It returns the previous picture's memory
+// when nothing uses it any more, so the next picture can be read into it instead
+// of a new allocation (pictures arrive a few times a second for every camera).
+func (g *objectGate) setFrame(f ai.Frame) []byte {
 	if g == nil {
-		return
+		return nil
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	old := g.frame.RGB
 	g.frame, g.frameAt = f, g.now()
-	g.mu.Unlock()
+	if sameBuffer(old, g.using) {
+		return nil // the detector still reads it
+	}
+	return old
+}
+
+func sameBuffer(a, b []byte) bool {
+	return len(a) > 0 && len(b) > 0 && &a[0] == &b[0]
 }
 
 // addMotion records the moving cells of an analysed frame.
@@ -189,12 +202,16 @@ func (g *objectGate) run(ctx context.Context) {
 		}
 		due := g.frameAt != 0 && g.frameAt != g.ranFrame && now-g.ranAt >= every.Milliseconds()
 		f, at := g.frame, g.frameAt
+		if due {
+			g.using = f.RGB
+		}
 		g.mu.Unlock()
 		if !due {
 			continue
 		}
 		objs, err := g.eng.Detect(f)
 		g.mu.Lock()
+		g.using = nil
 		g.ranAt, g.ranFrame = g.now(), at
 		if err == nil {
 			g.evaluate(objs, at)
@@ -273,7 +290,10 @@ func overlaps(b ai.Box, cells motion.Cells) bool {
 }
 
 // readPAM reads one picture in PAM format (ffmpeg's "pam" output, RGB).
-func readPAM(r *bufio.Reader) (ai.Frame, error) {
+func readPAM(r *bufio.Reader) (ai.Frame, error) { return readPAMInto(r, nil) }
+
+// readPAMInto is readPAM reading the pixels into buf when it is big enough.
+func readPAMInto(r *bufio.Reader, buf []byte) (ai.Frame, error) {
 	var f ai.Frame
 	magic, err := r.ReadString('\n')
 	if err != nil {
@@ -306,7 +326,11 @@ func readPAM(r *bufio.Reader) (ai.Frame, error) {
 	if f.W <= 0 || f.H <= 0 || f.W > 4096 || f.H > 4096 || depth != 3 {
 		return f, errors.New("unexpected PAM picture")
 	}
-	f.RGB = make([]byte, f.W*f.H*3)
+	if n := f.W * f.H * 3; cap(buf) >= n {
+		f.RGB = buf[:n]
+	} else {
+		f.RGB = make([]byte, n)
+	}
 	_, err = io.ReadFull(r, f.RGB)
 	return f, err
 }

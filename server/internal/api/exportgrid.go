@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -147,7 +148,9 @@ func (s *Server) exportGrid(w http.ResponseWriter, r *http.Request) {
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
 		"-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
 
-	cmd := exec.CommandContext(r.Context(), s.FFmpeg, args...)
+	ctx, stop := context.WithCancel(r.Context()) // stops ffmpeg as soon as the viewer stalls or leaves
+	defer stop()
+	cmd := exec.CommandContext(ctx, s.FFmpeg, args...)
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -165,7 +168,10 @@ func (s *Server) exportGrid(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("X-Ipvexa-Filename", name)
 	w.WriteHeader(200)
-	io.Copy(w, stdout)
+	out := newStreamOut(w)
+	defer out.Done()
+	io.Copy(out, stdout)
+	stop()
 	cmd.Wait()
 	if msg := strings.TrimSpace(stderr.String()); msg != "" && r.Context().Err() == nil {
 		slog.Warn("grid export ffmpeg", "msg", msg)

@@ -621,10 +621,13 @@ Rectangle {
                 Text { text: "CAMERAS"; color: Theme.textFaint; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1 }
 
                 Repeater {
-                    model: Api.cameras
+                    // The list only changes when cameras do; each row follows its camera's
+                    // live status (the rows aren't rebuilt on every status poll).
+                    model: Api.cameraList
                     Rectangle {
                         required property var modelData
-                        readonly property var m: modelData.status && modelData.status.main ? modelData.status.main : null
+                        readonly property var live: Theme.findCamera(Api.cameras, modelData.id) || modelData
+                        readonly property var m: live.status && live.status.main ? live.status.main : null
                         readonly property var rec: (Api.system.recordings || []).filter(function (r) { return r.id === modelData.id })[0]
                         width: healthCol.width - 24
                         height: hc.implicitHeight + 14
@@ -638,9 +641,9 @@ Rectangle {
                             spacing: 3
                             RowLayout {
                                 width: parent.width
-                                Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 3.5; color: Theme.stateColor(Theme.cameraState(modelData)) }
+                                Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 3.5; color: Theme.stateColor(Theme.cameraState(live)) }
                                 Text { Layout.fillWidth: true; text: modelData.name; color: Theme.text; font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                                Text { text: Theme.cameraState(modelData) + (m && m.state === "idle" ? " · HD on demand" : ""); color: Theme.textDim; font.pixelSize: 10 }
+                                Text { text: Theme.cameraState(live) + (m && m.state === "idle" ? " · HD on demand" : ""); color: Theme.textDim; font.pixelSize: 10 }
                             }
                             Text {
                                 text: m && m.width ? (m.codec || "").toUpperCase() + " " + m.width + "×" + m.height + (m.fps ? " @ " + m.fps + " fps" : "")
@@ -655,7 +658,7 @@ Rectangle {
                             }
                             // The camera's clock, as last checked by the server (every 30 min).
                             Text {
-                                readonly property var ck: modelData.clock
+                                readonly property var ck: live.clock
                                 visible: !!ck
                                 width: parent.width
                                 elide: Text.ElideRight
@@ -667,7 +670,7 @@ Rectangle {
                                 font.pixelSize: 10
                             }
                             Text {
-                                visible: !!(m && Theme.cameraState(modelData) === "offline" && m.last_error)
+                                visible: !!(m && Theme.cameraState(live) === "offline" && m.last_error)
                                 width: parent.width
                                 text: m && m.last_error ? m.last_error : ""
                                 color: "#ff8a93"; font.pixelSize: 10; elide: Text.ElideRight

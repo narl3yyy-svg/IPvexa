@@ -70,6 +70,7 @@ signals:
 
 private:
     void restart();
+    void scheduleRestart();
     void stopThread();
     void clearPicture();
     void deliverFrame();
@@ -94,4 +95,5 @@ private:
     QVideoFrame m_pending;
     qint64 m_pendingTime = 0;
     std::atomic<bool> m_deliveryQueued{false};
+    bool m_restartQueued = false;
 };

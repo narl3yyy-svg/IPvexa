@@ -304,9 +304,20 @@ func (n *Notifier) storeFile(data []byte, name string) *Attachment {
 	n.mu.Lock()
 	now := time.Now()
 	for k, f := range n.files {
-		if now.After(f.expires) || len(n.files) >= maxFiles {
+		if now.After(f.expires) {
 			delete(n.files, k)
 		}
+	}
+	// Still full: drop the oldest pictures (all have the same lifetime, so the
+	// soonest to expire is the oldest), never the ones phones are about to fetch.
+	for len(n.files) >= maxFiles {
+		oldest, first := "", time.Time{}
+		for k, f := range n.files {
+			if oldest == "" || f.expires.Before(first) {
+				oldest, first = k, f.expires
+			}
+		}
+		delete(n.files, oldest)
 	}
 	n.files[id] = file{data: data, expires: exp}
 	n.mu.Unlock()

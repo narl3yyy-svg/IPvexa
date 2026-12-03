@@ -215,8 +215,9 @@ func (s *ortSession) close() {
 }
 
 // run feeds input (of the given shape) to the model and returns a copy of its
-// output and the output's shape.
-func (s *ortSession) run(input []float32, shape []int64) ([]float32, []int64, error) {
+// output and the output's shape. The output is copied into dst when it is big
+// enough (the detector's output is several megabytes, every run).
+func (s *ortSession) run(input []float32, shape []int64, dst []float32) ([]float32, []int64, error) {
 	o := s.o
 	var in uintptr
 	if err := o.check(o.call(fnCreateTensorWithDataAsOrtValue, o.mem,
@@ -271,7 +272,12 @@ func (s *ortSession) run(input []float32, shape []int64) ([]float32, []int64, er
 	if err := o.check(o.call(fnGetTensorMutableData, out, uintptr(unsafe.Pointer(&data)))); err != nil {
 		return nil, nil, err
 	}
-	res := make([]float32, n)
+	res := dst[:0]
+	if int64(cap(dst)) >= n {
+		res = dst[:n]
+	} else {
+		res = make([]float32, n)
+	}
 	copy(res, unsafe.Slice((*float32)(ptr(data)), n))
 	return res, dims, nil
 }

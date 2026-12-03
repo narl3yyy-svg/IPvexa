@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QJSValue>
 #include <QNetworkAccessManager>
+#include <QPointer>
 #include <QTimer>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
@@ -29,6 +30,10 @@ class ApiClient : public QObject
     Q_PROPERTY(bool loggedIn READ loggedIn NOTIFY sessionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QVariantList cameras READ cameras NOTIFY camerasChanged)
+    // The cameras without their live status. It only changes when a camera is
+    // added, removed or edited (cameras changes every poll, as the status does),
+    // so lists of cameras use it as their model and aren't rebuilt every 2 s.
+    Q_PROPERTY(QVariantList cameraList READ cameraList NOTIFY cameraListChanged)
     Q_PROPERTY(QVariantMap system READ system NOTIFY systemChanged)
     Q_PROPERTY(QString savedServer READ savedServer CONSTANT)
     Q_PROPERTY(QString savedUser READ savedUser CONSTANT)
@@ -50,6 +55,7 @@ public:
     bool loggedIn() const { return !m_token.isEmpty(); }
     bool busy() const { return m_busy; }
     QVariantList cameras() const { return m_cameras; }
+    QVariantList cameraList() const { return m_cameraList; }
     QVariantMap system() const { return m_system; }
     QString savedServer() const;
     QString savedUser() const;
@@ -83,6 +89,7 @@ signals:
     void sessionChanged();
     void busyChanged();
     void camerasChanged();
+    void cameraListChanged();
     void systemChanged();
     void error(const QString &message);
     void downloadProgress(qint64 received, qint64 total);
@@ -92,11 +99,16 @@ private:
     QNetworkRequest request(const QString &path) const;
     void handleReply(class QNetworkReply *reply, const QJSValue &callback, std::function<void(const QVariant &)> onOk = {});
     void setBusy(bool b);
+    void setCameras(const QVariantList &list);
 
     QNetworkAccessManager m_net;
     QTimer m_poll;
     QString m_server, m_token, m_user, m_role;
     QVariantList m_cameras;
+    QVariantList m_cameraList;
+    // Poll requests still waiting for an answer: a slow server gets one at a
+    // time instead of a new one every 2 s on top.
+    QPointer<class QNetworkReply> m_camerasReply, m_systemReply;
     QVariantMap m_system;
     QVariantMap m_me;
     class QNetworkReply *m_download = nullptr;

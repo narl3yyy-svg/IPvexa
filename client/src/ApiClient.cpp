@@ -170,14 +170,15 @@ void ApiClient::setMe(const QVariantMap &me)
 
 void ApiClient::logout()
 {
-    if (!m_token.isEmpty())
-        m_net.post(request("/api/logout"), QByteArray());
+    if (!m_token.isEmpty()) {
+        QNetworkReply *reply = m_net.post(request("/api/logout"), QByteArray());
+        connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    }
     m_token.clear();
     m_me.clear();
     m_poll.stop();
     QSettings().remove("session/token");
-    m_cameras.clear();
-    emit camerasChanged();
+    setCameras({});
     emit sessionChanged();
 }
 
@@ -185,20 +186,36 @@ void ApiClient::refreshCameras()
 {
     if (m_token.isEmpty())
         return;
-    auto *reply = m_net.get(request("/api/cameras"));
-    handleReply(reply, QJSValue(), [this](const QVariant &data) {
-        const auto list = data.toList();
-        if (list != m_cameras) {
-            m_cameras = list;
-            emit camerasChanged();
-        }
-    });
-    if (m_pollCount++ % 5 == 0) {
-        auto *sys = m_net.get(request("/api/system"));
-        handleReply(sys, QJSValue(), [this](const QVariant &data) {
+    if (!m_camerasReply) {
+        m_camerasReply = m_net.get(request("/api/cameras"));
+        handleReply(m_camerasReply, QJSValue(), [this](const QVariant &data) { setCameras(data.toList()); });
+    }
+    if (m_pollCount++ % 5 == 0 && !m_systemReply) {
+        m_systemReply = m_net.get(request("/api/system"));
+        handleReply(m_systemReply, QJSValue(), [this](const QVariant &data) {
             m_system = data.toMap();
             emit systemChanged();
         });
+    }
+}
+
+void ApiClient::setCameras(const QVariantList &list)
+{
+    if (list == m_cameras)
+        return;
+    m_cameras = list;
+    QVariantList plain;
+    plain.reserve(list.size());
+    for (const auto &c : list) {
+        QVariantMap m = c.toMap();
+        m.remove("status");
+        m.remove("clock");
+        plain.append(m);
+    }
+    emit camerasChanged();
+    if (plain != m_cameraList) {
+        m_cameraList = plain;
+        emit cameraListChanged();
     }
 }
 

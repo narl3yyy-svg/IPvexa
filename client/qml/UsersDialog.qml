@@ -280,7 +280,7 @@ AppDialog {
                         anchors.fill: parent
                         anchors.margins: 4
                         clip: true
-                        model: Api.cameras
+                        model: Api.cameraList
                         delegate: CheckBox {
                             required property var modelData
                             width: ListView.view.width

@@ -227,7 +227,7 @@ AppDialog {
                                     }
                                     MenuSeparator {}
                                     Repeater {
-                                        model: Api.cameras
+                                        model: Api.cameraList
                                         MenuItem {
                                             required property var modelData
                                             text: modelData.name

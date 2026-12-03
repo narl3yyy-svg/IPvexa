@@ -86,9 +86,14 @@ func (n *Notifier) subscribe(w http.ResponseWriter, r *http.Request, sse bool) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	fl, _ := w.(http.Flusher)
+	// A phone that drops off the network without closing the connection must not
+	// hold this handler: every write gets a deadline (lifted again at the end, as
+	// the connection may be reused).
+	rc := http.NewResponseController(w)
+	defer rc.SetWriteDeadline(time.Time{})
 	send := func(m Message) error {
 		b, _ := json.Marshal(absolute(r, m))
+		rc.SetWriteDeadline(time.Now().Add(20 * time.Second))
 		var err error
 		if sse {
 			if m.Event == "message" {
@@ -99,8 +104,8 @@ func (n *Notifier) subscribe(w http.ResponseWriter, r *http.Request, sse bool) {
 		} else {
 			_, err = fmt.Fprintf(w, "%s\n", b)
 		}
-		if fl != nil {
-			fl.Flush()
+		if err == nil {
+			err = rc.Flush()
 		}
 		return err
 	}
@@ -187,7 +192,17 @@ func (n *Notifier) Watch(ctx context.Context, cameras func() []CameraState, free
 		case <-tick.C:
 		}
 		now := time.Now()
-		for _, c := range cameras() {
+		cams := cameras()
+		present := make(map[int64]bool, len(cams))
+		for _, c := range cams {
+			present[c.ID] = true
+		}
+		for id := range seen {
+			if !present[id] { // deleted camera
+				delete(seen, id)
+			}
+		}
+		for _, c := range cams {
 			if !c.Enabled {
 				delete(seen, c.ID)
 				continue

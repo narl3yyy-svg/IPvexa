@@ -303,13 +303,18 @@ function showGrid() {
     g.querySelectorAll("img[data-id]").forEach((img) => {
       const c = S.cams.find((x) => x.id == img.dataset.id);
       if (!c || !c.enabled) return;
-      const next = new Image();
-      next.onload = () => { img.src = next.src; img.nextElementSibling.classList.add("hidden"); };
-      next.onerror = () => { img.nextElementSibling.textContent = "No picture"; };
-      next.src = withToken(`/api/cameras/${c.id}/snapshot?r=${Date.now()}`);
       const dot = img.parentElement.querySelector(".dot");
       const st = c.status && c.status.main ? c.status.main.state : "offline";
       dot.className = "dot " + (st === "online" ? "on" : "off");
+      // One picture at a time per camera: a slow camera doesn't get a pile of
+      // requests (each one is a decoder on the server) while earlier ones still load.
+      if (img.dataset.loading) return;
+      img.dataset.loading = "1";
+      const next = new Image();
+      const done = () => { delete img.dataset.loading; next.onload = next.onerror = null; };
+      next.onload = () => { img.src = next.src; img.nextElementSibling.classList.add("hidden"); done(); };
+      next.onerror = () => { img.nextElementSibling.textContent = "No picture"; done(); };
+      next.src = withToken(`/api/cameras/${c.id}/snapshot?r=${Date.now()}`);
     });
   };
   refresh();

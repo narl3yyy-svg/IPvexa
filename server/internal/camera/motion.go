@@ -164,7 +164,8 @@ func motionArgs(gpu bool, aiSize int) []string {
 
 // analyse decodes the hub's stream into small greyscale frames and calls fn for
 // each. With aiSize > 0 it also passes colour pictures to pic (see motionArgs).
-func (m *Manager) analyse(ctx context.Context, hub *Hub, gpu bool, aiSize int, pic func(ai.Frame), fn func([]byte)) error {
+// pic returns memory the next picture may be read into (or nil).
+func (m *Manager) analyse(ctx context.Context, hub *Hub, gpu bool, aiSize int, pic func(ai.Frame) []byte, fn func([]byte)) error {
 	sub := hub.Subscribe()
 	defer sub.Close()
 
@@ -197,13 +198,14 @@ func (m *Manager) analyse(ctx context.Context, hub *Hub, gpu bool, aiSize int, p
 	if picR != nil {
 		go func() {
 			br := bufio.NewReaderSize(picR, 1<<20)
+			var spare []byte // memory of a picture the detector is done with
 			for {
-				f, err := readPAM(br)
+				f, err := readPAMInto(br, spare)
 				if err != nil {
 					cancel() // the two outputs belong together: restart both
 					return
 				}
-				pic(f)
+				spare = pic(f)
 			}
 		}()
 	}
