@@ -60,7 +60,7 @@
 
   /* Single camera */
   #view { padding: 0 0 20px; }
-  .player { position: relative; background: #000; aspect-ratio: 16/9; max-height: 70vh; width: 100%; }
+  .player { position: relative; background: #000; aspect-ratio: 16/9; max-height: max(40vh, calc(100vh - 300px)); max-height: max(40dvh, calc(100dvh - 300px)); width: 100%; }
   .player img, .player video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
   /* A new connection loads out of sight and replaces the shown one once it plays. */
   .player .incoming { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
@@ -76,9 +76,16 @@
   .controls button { padding: 6px 10px; background: transparent; border-color: transparent; color: var(--dim); font-weight: 600; }
   .controls .row:last-child > button { border-color: var(--border); padding: 4px 10px; font-size: 13px; }
   .controls button.on { background: #153a4d; color: var(--accent); border-color: #1f5f86; }
-  .stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
-           font: 12px ui-monospace, monospace; color: var(--dim); min-height: 17px; }
-  .stats span { white-space: nowrap; }
+  /* The status bar sits in the toolbar line; on narrow screens it gets a line of its own. */
+  .controls .bar { flex-wrap: wrap; row-gap: 6px; }
+  .stats { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 12px;
+           font: 12px ui-monospace, monospace; color: var(--dim); }
+  .stats span { margin-right: 14px; white-space: nowrap; display: inline-block; }
+  @media (max-width: 1100px) { .stats { order: 9; flex-basis: 100%; white-space: normal; padding: 6px 0 0; border-top: 1px solid var(--border); } }
+  .controls .speed { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .controls .speed button { border: 0; border-radius: 0; padding: 4px 8px; font-size: 13px; }
+  .controls .speed #speedBtn { min-width: 42px; color: var(--text); }
+  .controls .speed button.on { border-color: transparent; }
   .stats .ok { color: var(--online); } .stats .bad { color: var(--live); } .stats .warn { color: var(--warn); }
   .controls #playBtn { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: #fff; font-size: 16px; padding: 0; }
   .grow { flex: 1; }
@@ -208,10 +215,10 @@
         <button id="fwd30" title="Forward 30 seconds">+30</button>
         <button id="nextEv" title="Next motion or bookmark" aria-label="Next motion or bookmark">⏭</button>
       </div>
-      <div class="row">
-        <button id="speedBtn" title="Playback speed: tap for faster">1×</button>
+      <div class="row bar">
+        <span class="speed" id="speedWrap"><button id="slower" title="Slower playback" aria-label="Slower playback">◀</button><button id="speedBtn" title="Playback speed: tap for normal speed">1×</button><button id="faster" title="Faster playback" aria-label="Faster playback">▶</button></span>
         <button id="selBtn" title="Select part of the timeline to save: drag on the timeline (or Shift+drag with a mouse)">Select</button>
-        <span class="grow"></span>
+        <div class="stats" id="stats" aria-live="off"></div>
         <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
         <span class="spanwrap"><button id="spanBtn" title="Show 1 hour, 1 day, 1 week, or the whole day" aria-haspopup="menu" aria-expanded="false">2h ▾</button>
           <div class="spanmenu hidden" id="spanMenu" role="menu"><button role="menuitem" data-v="3600000">1 hour</button><button role="menuitem" data-v="86400000">1 day</button><button role="menuitem" data-v="604800000">1 week</button><button role="menuitem" data-v="day">Whole day</button></div></span>
@@ -219,7 +226,6 @@
         <span class="grow"></span>
         <span class="seg" title="Picture quality"><button id="qSD" class="on">SD</button><button id="qHD">HD</button></span>
       </div>
-      <div class="stats" id="stats" aria-live="off"></div>
     </div>
     <div class="cliphead"><h3>Motion</h3><span class="n" id="clipInfo"></span>
       <span class="seg" id="clipKind"><button data-k="all" class="on">All</button><button data-k="person">People</button><button data-k="vehicle">Vehicles</button></span></div>
@@ -380,7 +386,7 @@ function showCamera(id, t) {
   $("title").textContent = c.name;
   const canPlay = S.me.role === "admin" || S.perms.playback;
   $("tl").classList.toggle("hidden", !canPlay); $("strip").classList.toggle("hidden", !canPlay); $("dateBtn").disabled = !canPlay;
-  ["prevEv", "nextEv", "back30", "fwd30", "playBtn", "speedBtn", "zoomOut", "zoomIn", "spanBtn"].forEach((x) => $(x).classList.toggle("hidden", !canPlay));
+  ["prevEv", "nextEv", "back30", "fwd30", "playBtn", "speedWrap", "zoomOut", "zoomIn", "spanBtn"].forEach((x) => $(x).classList.toggle("hidden", !canPlay));
   $("selBtn").classList.toggle("hidden", !canPlay || !(S.me.role === "admin" || S.perms.export));
   TL.sel = null; TL.selMode = false; selUpdate();
   S.speed = 1; S.paused = false; updateSpeed();
@@ -469,7 +475,7 @@ function play(t, minMode) {
       everPlayed = true; retries = 0;
       shownVideo.stream = stream; shownVideo.mode = mode;
       connectedAt = lastMove = Date.now(); lastT = -1;
-      if (recorded) { S.playFrom = from; S.playStartedAt = Date.now(); }
+      if (recorded) { S.playFrom = from; S.playStartedAt = Date.now(); S.clock = video ? { el, at: el.currentTime } : null; }
       stamp.textContent = label();
       statsDraw();
       if (!upgraded) { upgraded = true; connect(0, want); }
@@ -500,7 +506,7 @@ function play(t, minMode) {
   };
 
   if (recorded) {
-    S.playFrom = t; S.playStartedAt = Date.now();
+    S.playFrom = t; S.playStartedAt = Date.now(); S.clock = null;
     stamp.className = "stamp rec"; $("liveBtn").classList.remove("on");
     clockTimer = setInterval(() => { if (!pending && !retryTimer) stamp.textContent = label(); }, 500);
   } else {
@@ -623,7 +629,16 @@ function setHD(on) {
 }
 $("qSD").onclick = () => setHD(false);
 $("qHD").onclick = () => setHD(true);
-const position = () => (S.paused ? S.pausedAt : S.playFrom ? S.playFrom + (Date.now() - S.playStartedAt) * S.speed : Date.now());
+// Where playback is. A recording in <video> goes by the video itself, so the
+// timeline stays with the picture when the video stalls or can't keep up with a
+// fast speed; pictures (MJPEG) go by the clock.
+const position = () => {
+  if (S.paused) return S.pausedAt;
+  if (!S.playFrom) return Date.now();
+  const c = S.clock;
+  if (c && c.el.isConnected && c.el.id === "video") return S.playFrom + (c.el.currentTime - c.at) * 1000;
+  return S.playFrom + (Date.now() - S.playStartedAt) * S.speed;
+};
 // Play from a moment: a gap without footage skips ahead to the next recording,
 // and anything at (or after) now is live.
 function playAt(t) {
@@ -662,13 +677,23 @@ $("playBtn").onclick = () => {
   $("stamp").textContent = "❚❚ " + fmt(at, true);
   startTimeline();
 };
-function updateSpeed() { $("speedBtn").textContent = S.speed + "×"; $("speedBtn").classList.toggle("on", S.speed > 1); }
-$("speedBtn").onclick = () => {
-  const v = [1, 2, 4, 8, 16];
-  S.speed = v[(v.indexOf(S.speed) + 1) % v.length];
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
+function updateSpeed() {
+  $("speedBtn").textContent = ({ 0.25: "¼", 0.5: "½" }[S.speed] || S.speed) + "×";
+  $("speedBtn").classList.toggle("on", S.speed !== 1);
+  $("slower").disabled = S.speed <= SPEEDS[0]; $("faster").disabled = S.speed >= SPEEDS[SPEEDS.length - 1];
+}
+// The speed applies to recordings; live stays live.
+function setSpeed(v) {
+  if (v === S.speed) return;
+  const at = position(); // where we are, at the old speed
+  S.speed = v;
   updateSpeed();
-  if (S.playFrom && !S.paused) play(position()); // live stays live; the speed applies to recordings
-};
+  if (S.playFrom && !S.paused) play(at);
+}
+$("slower").onclick = () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(S.speed) - 1)]);
+$("faster").onclick = () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(S.speed) + 1)]);
+$("speedBtn").onclick = () => setSpeed(1);
 $("zoomOut").onclick = () => tlZoomTo((TL.end - TL.start) * 2, position(), 0.5);
 $("zoomIn").onclick = () => tlZoomTo((TL.end - TL.start) / 2, position(), 0.5);
 // Timeline length menu (drawn by the page, so it matches the theme and stays

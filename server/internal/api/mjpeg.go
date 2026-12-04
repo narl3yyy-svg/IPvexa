@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,15 +23,14 @@ import (
 //	                              can't play the camera's H.265.
 //
 // Both take ?t=<ms> for the recording from that moment (sent in real time);
-// without it they stream live; &speed=<1-16> plays the recording faster. mjpeg
-// also takes &w=<width> and &fps=<1-25>.
+// without it they stream live; &speed=<0.25-16> plays the recording slower or
+// faster. mjpeg also takes &w=<width> and &fps=<1-25>.
 func (s *Server) mjpeg(w http.ResponseWriter, r *http.Request) {
 	width := min(max(queryInt(r, "w", 640), 160), 1920)
 	fps := min(max(queryInt(r, "fps", 6), 1), 25)
-	// A faster recording (?speed=) keeps the same number of pictures a second.
-	speed := min(max(queryInt(r, "speed", 1), 1), 16)
+	// A faster or slower recording (?speed=) keeps the same number of pictures a second.
 	s.browserStream(w, r, "sub", []string{"-an", "-sn", "-threads", "1",
-		"-vf", fmt.Sprintf("setpts=PTS/%d,fps=%d,scale='min(%d,iw)':-2", speed, fps, width),
+		"-vf", fmt.Sprintf("setpts=PTS/%s,fps=%d,scale='min(%d,iw)':-2", fmtSpeed(playSpeed(r)), fps, width),
 		"-q:v", "4", "-f", "mpjpeg", "-boundary_tag", "ipvexa", "pipe:1"},
 		"multipart/x-mixed-replace;boundary=ipvexa")
 }
@@ -44,20 +44,26 @@ func (s *Server) fmp4(w http.ResponseWriter, r *http.Request) {
 	st := s.Cams.Status(id)
 	hevc := (stream == "main" && st.Main != nil && st.Main.Codec == "hevc") ||
 		(stream == "sub" && st.Sub != nil && st.Sub.Codec == "hevc")
-	s.browserStream(w, r, stream, fmp4Args(hevc, r.URL.Query().Get("h264") == "1"), "video/mp4")
+	s.browserStream(w, r, stream, fmp4Args(hevc, r.URL.Query().Get("h264") == "1", playSpeed(r)), "video/mp4")
 }
 
 // fmp4Args is ffmpeg's output for browser video. Fragments are cut every
 // 100 ms as well as at each keyframe: cut only at keyframes, the browser gets
 // nothing until the camera's next keyframe (often 2-8 s away) and then the
 // video comes in bursts of a whole keyframe interval, which plays choppily.
-func fmp4Args(hevc, toH264 bool) []string {
+func fmp4Args(hevc, toH264 bool, speed float64) []string {
 	out := []string{"-map", "0:v:0", "-an", "-sn"}
 	switch {
 	case toH264:
 		// Most browsers outside Apple's can't play H.265: convert it, quickly
 		// and with a short keyframe interval so the picture starts at once.
-		out = append(out, "-vf", "scale='min(1920,iw)':-2:flags=fast_bilinear,format=yuv420p",
+		vf := "scale='min(1920,iw)':-2:flags=fast_bilinear,format=yuv420p"
+		if speed > 1 {
+			// A fast-forwarded recording needs no more than about 30 pictures a
+			// second on screen; converting every frame at 16× can't keep up.
+			vf = fmt.Sprintf("fps=%s,", fmtSpeed(max(2, 30/speed))) + vf
+		}
+		out = append(out, "-vf", vf,
 			"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "23",
 			"-g", "30", "-profile:v", "high", "-tag:v", "avc1")
 	case hevc:
@@ -69,6 +75,17 @@ func fmp4Args(hevc, toH264 bool) []string {
 		"-frag_duration", "100000", "-f", "mp4", "pipe:1")
 }
 
+// playSpeed is a recording's ?speed=, from ¼× to 16×.
+func playSpeed(r *http.Request) float64 {
+	v, err := strconv.ParseFloat(r.URL.Query().Get("speed"), 64)
+	if err != nil || math.IsNaN(v) {
+		return 1
+	}
+	return min(max(v, 0.25), 16)
+}
+
+func fmtSpeed(v float64) string { return strconv.FormatFloat(v, 'g', 4, 64) }
+
 // browserStream runs ffmpeg on a camera's live hub (or its recording from ?t=)
 // with the given output arguments and copies the result to the response.
 func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream string, out []string, contentType string) {
@@ -79,6 +96,9 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
 	var cmd *exec.Cmd
+	// Recorded browser video is paced here rather than by ffmpeg, so that it
+	// can start with a few seconds at once (see paceFMP4).
+	paced := t > 0 && contentType == "video/mp4"
 	if t > 0 {
 		if !currentUser(r).Effective().Playback {
 			writeErr(w, 403, "your account is not allowed to view recordings")
@@ -91,11 +111,14 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 		}
 		defer os.Remove(list)
 		w.Header().Set("X-Ipvexa-Start", strconv.FormatInt(startWall, 10))
-		// ?speed= plays recordings faster (2×, 4×…): ffmpeg reads them that much
-		// faster than real time; the browser speeds up the video to match.
-		speed := min(max(queryInt(r, "speed", 1), 1), 16)
-		args := append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-readrate", strconv.FormatInt(speed, 10),
-			"-f", "concat", "-safe", "0", "-i", list}, out...)
+		// ?speed= plays recordings faster (2×, 4×…) or slower (½×, ¼×): they
+		// are sent that much faster or slower than real time; the browser
+		// changes the video's speed to match.
+		args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
+		if !paced {
+			args = append(args, "-readrate", fmtSpeed(playSpeed(r)))
+		}
+		args = append(append(args, "-f", "concat", "-safe", "0", "-i", list), out...)
 		cmd = exec.CommandContext(ctx, s.FFmpeg, args...)
 	} else {
 		hub := s.Cams.Hub(id, stream)
@@ -148,7 +171,11 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 	w.WriteHeader(200)
 	viewer := newStreamOut(w)
 	defer viewer.Done()
-	io.CopyBuffer(viewer, stdout, make([]byte, 32*1024)) // until EOF or the viewer leaves or stalls
+	if paced {
+		paceFMP4(ctx, viewer, stdout, playSpeed(r))
+	} else {
+		io.CopyBuffer(viewer, stdout, make([]byte, 32*1024)) // until EOF or the viewer leaves or stalls
+	}
 	stop()
 	cmd.Wait()
 }

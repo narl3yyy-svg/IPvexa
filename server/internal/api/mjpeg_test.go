@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestFmp4ArgsFastForward(t *testing.T) {
+	if a := strings.Join(fmp4Args(true, true, 16), " "); !strings.Contains(a, "fps=2,") {
+		t.Errorf("16× conversion keeps every frame: %s", a)
+	}
+	if a := strings.Join(fmp4Args(true, true, 1), " "); strings.Contains(a, "fps=") {
+		t.Errorf("1× conversion drops frames: %s", a)
+	}
+	if a := strings.Join(fmp4Args(false, false, 16), " "); strings.Contains(a, "fps=") {
+		t.Errorf("copied video is filtered: %s", a)
+	}
+}
+
 func TestFmp4Args(t *testing.T) {
 	has := func(a []string, seq ...string) bool {
 		for i := 0; i+len(seq) <= len(a); i++ {
@@ -24,7 +36,7 @@ func TestFmp4Args(t *testing.T) {
 		{true, false, [][]string{{"-c:v", "copy"}, {"-tag:v", "hvc1"}}, []string{"libx264"}},
 		{true, true, [][]string{{"-c:v", "libx264"}, {"-tag:v", "avc1"}}, []string{"hvc1", "copy"}},
 	} {
-		a := fmp4Args(c.hevc, c.h264)
+		a := fmp4Args(c.hevc, c.h264, 1)
 		// Short fragments, or the browser waits a whole keyframe interval for video.
 		if !has(a, "-frag_duration", "100000") || !has(a, "-f", "mp4", "pipe:1") {
 			t.Errorf("hevc=%v h264=%v: %v", c.hevc, c.h264, a)

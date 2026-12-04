@@ -469,13 +469,16 @@ Rectangle {
                     Component.onCompleted: update()
                     readonly property real len: Math.max(1, rangeEnd - rangeStart)
                     Rectangle { anchors.fill: parent; radius: 3.5; color: "#151a20" }
-                    // Midnights
+                    // Midnights: at most one more than the whole days in the range
+                    // (never a negative count, which Qt warns about), and only
+                    // those inside it are drawn.
                     Repeater {
-                        model: Math.min(60, Math.round(strip.len / 86400000) - 1)
+                        model: Math.max(0, Math.min(60, Math.ceil(strip.len / 86400000)))
                         Rectangle {
                             required property int index
                             x: (new Date(new Date(strip.rangeStart).getFullYear(), new Date(strip.rangeStart).getMonth(),
                                          new Date(strip.rangeStart).getDate() + index + 1).getTime() - strip.rangeStart) / strip.len * strip.width
+                            visible: x >= 0 && x < strip.width
                             width: 1; height: strip.height
                             color: "#2b313c"
                         }
