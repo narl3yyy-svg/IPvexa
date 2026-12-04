@@ -119,6 +119,31 @@ jobs:
       - name: Bundle Qt and FFmpeg into the app
         run: |
           "$(brew --prefix qt)/bin/macdeployqt" build/IPvexa.app -qmldir=client/qml -always-overwrite
+          app=build/IPvexa.app
+          # Homebrew's Qt has every module, and macdeployqt also copies plugins of
+          # ones IPvexa doesn't use (Qt 3D, Qt PDF, state machines) without the
+          # libraries they need ("Cannot resolve rpath" above). They could never
+          # load: leave them out.
+          find "$app/Contents/PlugIns" "$app/Contents/Resources/qml" -name '*.dylib' 2>/dev/null | while read -r lib; do
+            for fw in $(otool -L "$lib" | awk '$1 ~ /^@rpath\/Qt[^\/]*\.framework\// {print $1}' | cut -d/ -f2); do
+              if [ ! -d "$app/Contents/Frameworks/$fw" ]; then
+                echo "Leaving out ${lib#$app/} (needs $fw)"
+                rm -f "$lib"
+                break
+              fi
+            done
+          done
+          # The app itself and every bundled Qt library must find all they need.
+          missing=0
+          for bin in "$app/Contents/MacOS/IPvexa" "$app"/Contents/Frameworks/Qt*.framework/Versions/A/Qt*; do
+            for fw in $(otool -L "$bin" | awk '$1 ~ /^@rpath\/Qt[^\/]*\.framework\// {print $1}' | cut -d/ -f2); do
+              if [ ! -d "$app/Contents/Frameworks/$fw" ]; then
+                echo "::error::${bin#$app/} needs $fw, which is not in the app"
+                missing=1
+              fi
+            done
+          done
+          [ "$missing" = 0 ]
           # Not notarized: an ad-hoc signature lets macOS open it after right-click > Open.
           codesign --force --deep --sign - build/IPvexa.app
       - name: Make the disk image
