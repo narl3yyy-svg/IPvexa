@@ -211,7 +211,8 @@ Open `http://<server>:7480` in any browser. No app or plugin is needed.
 - **Live and playback:** a camera grid, and a single-camera view with the same timeline, calendar and controls as the desktop app. Tap the timeline to play from a moment (a gap jumps to the next recording), pinch or double-tap to zoom, and pause keeps the picture on screen.
 - **Motion list:** below the timeline, every motion clip in view, with All / People / Vehicles filters.
 - **Saving video:** tap **Select**, drag on the timeline (or Shift+drag with a mouse), then **Save video** downloads that part of the camera in the original quality.
-- **Full quality where possible:** H.264 plays everywhere and H.265 on many phones. Otherwise the page falls back to a lighter picture stream. **SD / HD** switches between the substream and the main stream.
+- **Full quality, fast start:** live video starts in about a second at the camera's full frame rate. H.264 plays everywhere and H.265 on many phones; for other browsers the server converts H.265 to H.264, with a picture stream as the last resort. **SD / HD** switches between the substream and the main stream; HD starts on the substream and changes to the main stream once it plays.
+- **Status bar:** under the controls, the stream's size, format and frame rate, the camera's bitrate, the round trip from your device to the server, how far behind live the picture is, the stream's uptime, and the camera's last motion.
 - **Runs indefinitely:** if a stream is interrupted, the page reconnects by itself within seconds. It also renews the connection every 30 minutes without a visible gap.
 - **⛶ Full screen:** shows only the cameras. Move the mouse or tap to get the exit button.
 - **Phone alerts:** user menu › **Phone notifications** walks you through the [ntfy](https://ntfy.sh) app.

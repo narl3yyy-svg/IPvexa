@@ -76,6 +76,10 @@
   .controls button { padding: 6px 10px; background: transparent; border-color: transparent; color: var(--dim); font-weight: 600; }
   .controls .row:last-child > button { border-color: var(--border); padding: 4px 10px; font-size: 13px; }
   .controls button.on { background: #153a4d; color: var(--accent); border-color: #1f5f86; }
+  .stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border);
+           font: 12px ui-monospace, monospace; color: var(--dim); min-height: 17px; }
+  .stats span { white-space: nowrap; }
+  .stats .ok { color: var(--online); } .stats .bad { color: var(--live); } .stats .warn { color: var(--warn); }
   .controls #playBtn { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: #fff; font-size: 16px; padding: 0; }
   .grow { flex: 1; }
   .selbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px 6px 4px 10px; background: #1f3a52; border: 1px solid #2f6aa0; border-radius: 8px; color: #cfe6ff; font-size: 13px; }
@@ -215,6 +219,7 @@
         <span class="grow"></span>
         <span class="seg" title="Picture quality"><button id="qSD" class="on">SD</button><button id="qHD">HD</button></span>
       </div>
+      <div class="stats" id="stats" aria-live="off"></div>
     </div>
     <div class="cliphead"><h3>Motion</h3><span class="n" id="clipInfo"></span>
       <span class="seg" id="clipKind"><button data-k="all" class="on">All</button><button data-k="person">People</button><button data-k="vehicle">Vehicles</button></span></div>
@@ -242,7 +247,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 function signedOut() {
   S.token = ""; localStorage.removeItem("ipvexa_token");
-  stopStreams();
+  stopStreams(); statsStop();
   $("app").classList.add("hidden"); $("login").classList.remove("hidden");
 }
 
@@ -260,11 +265,13 @@ $("loginForm").addEventListener("submit", async (e) => {
 $("logout").onclick = async () => { if (!confirm("Sign out of IPvexa?")) return; try { await api("/api/logout", { method: "POST" }); } catch (e) {} signedOut(); };
 
 async function start() {
+  const cams = api("/api/cameras");
+  cams.catch(() => {});
   S.me = await api("/api/me");
   S.perms = S.me.permissions || {};
   $("who").textContent = S.me.full_name || S.me.username;
   $("login").classList.add("hidden"); $("app").classList.remove("hidden");
-  await loadCams();
+  S.cams = await cams;
   route();
 }
 
@@ -274,6 +281,7 @@ async function loadCams() { S.cams = await api("/api/cameras"); }
 let gridTimer = 0;
 function showGrid() {
   stopStreams();
+  statsStop();
   S.cam = null;
   $("view").classList.add("hidden"); $("grid").classList.remove("hidden"); $("back").classList.add("hidden");
   $("title").textContent = "IPvexa";
@@ -299,6 +307,7 @@ function showGrid() {
   g.style.setProperty("--rows", Math.ceil(S.cams.length / cols));
   g.querySelectorAll(".tile").forEach((t) => (t.onclick = () => { location.hash = "camera=" + t.dataset.id; }));
   const refresh = async () => {
+    if (document.hidden) return;
     try { await loadCams(); } catch (e) { return; }
     g.querySelectorAll("img[data-id]").forEach((img) => {
       const c = S.cams.find((x) => x.id == img.dataset.id);
@@ -346,15 +355,20 @@ function stopStreams() {
   document.querySelectorAll(".player .incoming").forEach((el) => { closeMedia(el); el.remove(); });
 }
 
-// Can this browser play the camera's stream natively (full frame rate)? If not, MJPEG.
-function nativeVideo(stream) {
+// How this browser shows a stream, best first: "copy" (the camera's own video in
+// <video>: full frame rate and quality), "h264" (the server converts H.265, which
+// most browsers outside Apple's can't play, to H.264), or "mjpeg" (pictures in an
+// <img>: works everywhere, but fewer frames and softer).
+const MODES = ["copy", "h264", "mjpeg"];
+function videoMode(stream) {
   const st = S.cam && S.cam.status ? S.cam.status[stream] || S.cam.status.main : null;
   const codec = st && st.codec;
   const v = $("video");
-  if (codec === "h264") return v.canPlayType('video/mp4; codecs="avc1.640028"') !== "";
-  if (codec === "hevc") return v.canPlayType('video/mp4; codecs="hvc1.1.6.L150.B0"') !== "";
-  return false;
+  if (v.canPlayType('video/mp4; codecs="avc1.640028"') === "") return "mjpeg";
+  if (codec === "hevc") return v.canPlayType('video/mp4; codecs="hvc1.1.6.L150.B0"') !== "" ? "copy" : "h264";
+  return "copy"; // H.264, or not known yet: if the browser can't play it, play() steps down
 }
+const hasSub = () => !!(S.cam && S.cam.status && S.cam.status.sub && S.cam.status.sub.state === "online");
 
 function showCamera(id, t) {
   const c = S.cams.find((x) => x.id == id);
@@ -374,6 +388,7 @@ function showCamera(id, t) {
   tlShow(t || Date.now());
   play(t || 0);
   CL.sig = null; renderClips();
+  statsStart();
 }
 
 // A short fingerprint of what an <img> shows (a 32×18 copy's pixels).
@@ -391,7 +406,10 @@ function pictureSig(img) {
   } catch (e) { return String(Date.now()); } // can't read it: never call it frozen
 }
 
-function play(t, forceMjpeg) {
+// What is on screen now, for the status bar: { stream, mode }.
+const shownVideo = { stream: "", mode: "" };
+
+function play(t, minMode) {
   const stamp = $("stamp");
   stopStreams();
   unfreeze();
@@ -400,65 +418,85 @@ function play(t, forceMjpeg) {
   $("playBtn").textContent = "❚❚";
   const gen = playGen;
   const recorded = t > 0 && t < Date.now() - 2000;
+  minMode = minMode || 0;
   // Recordings are of the main stream; live uses the substream unless HD is on.
-  const stream = recorded || S.hd ? "main" : "sub";
-  const useVideo = !forceMjpeg && nativeVideo(stream);
-  $("stream").classList.toggle("hidden", useVideo); $("video").classList.toggle("hidden", !useVideo);
-  const src = (from) => {
+  const want = recorded || S.hd ? "main" : "sub";
+  const modeOf = (stream) => MODES[Math.max(MODES.indexOf(videoMode(stream)), minMode)];
+  // HD live starts on the substream, which is small and quick to start, and
+  // changes to the main stream (out of sight) once that plays.
+  const first = !recorded && want === "main" && hasSub() && modeOf("sub") !== "mjpeg" ? "sub" : want;
+  const isVideo = (mode) => mode !== "mjpeg";
+  const src = (from, stream, mode) => {
     const q = recorded ? `t=${Math.round(from)}&speed=${S.speed}` : `stream=${stream}`;
-    return withToken(useVideo ? `/api/cameras/${S.cam.id}/fmp4?${q}`
-      : `/api/cameras/${S.cam.id}/mjpeg?${q}&w=${S.hd ? 1280 : 640}&fps=${S.hd ? 10 : 8}`);
+    return withToken(mode === "mjpeg"
+      ? `/api/cameras/${S.cam.id}/mjpeg?${q}&w=${S.hd ? 1920 : 800}&fps=${S.hd ? 15 : 10}`
+      : `/api/cameras/${S.cam.id}/fmp4?${q}${mode === "h264" ? "&h264=1" : ""}`);
   };
   const label = () => (recorded ? fmt(position(), true) : "LIVE");
+  const showing = () => ($("video").classList.contains("hidden") ? $("stream") : $("video"));
+  shownVideo.stream = shownVideo.mode = "";
 
-  let everPlayed = false, retries = 0, retryTimer = 0;
+  let everPlayed = false, retries = 0, retryTimer = 0, upgraded = first === want;
   let pending = null, pendingAt = 0, connectedAt = 0, lastT = -1, lastMove = Date.now(), lastSample = 0, lastSig = "";
   const scheduleRetry = () => {
     if (gen !== playGen || retryTimer) return;
     retries++;
     if (!recorded) stamp.textContent = "Reconnecting…";
-    retryTimer = setTimeout(() => { retryTimer = 0; connect(recorded ? position() : 0); },
+    retryTimer = setTimeout(() => { retryTimer = 0; connect(recorded ? position() : 0, want); },
       Math.min(1000 * 2 ** Math.min(retries - 1, 4), 15000));
   };
-  const connect = (from) => {
+  const connect = (from, stream) => {
     if (gen !== playGen) return;
     if (pending) { closeMedia(pending); pending.remove(); }
-    const shown = $(useVideo ? "video" : "stream");
-    const el = document.createElement(useVideo ? "video" : "img");
+    const mode = modeOf(stream), video = isVideo(mode);
+    const el = document.createElement(video ? "video" : "img");
     el.className = "incoming";
     el.alt = "";
-    if (useVideo) { el.muted = true; el.setAttribute("muted", ""); el.setAttribute("playsinline", ""); el.autoplay = true; }
+    if (video) { el.muted = true; el.setAttribute("muted", ""); el.setAttribute("playsinline", ""); el.autoplay = true; }
     const ready = () => {
       if (gen !== playGen || pending !== el) return;
       pending = null;
-      closeMedia(shown); shown.remove();
-      el.className = ""; el.id = useVideo ? "video" : "stream";
+      // The new picture replaces the element of its kind; the other kind is hidden.
+      const old = $(video ? "video" : "stream"), other = $(video ? "stream" : "video");
+      closeMedia(old); old.remove();
+      if (!other.classList.contains("hidden")) { closeMedia(other); other.classList.add("hidden"); }
+      el.className = ""; el.id = video ? "video" : "stream";
       el.onerror = failed;
-      if (useVideo) el.onended = failed;
+      if (video) {
+        el.onended = failed;
+        el.playbackRate = recorded ? S.speed : 1;
+      }
       everPlayed = true; retries = 0;
-      if (useVideo) el.playbackRate = recorded ? S.speed : 1;
+      shownVideo.stream = stream; shownVideo.mode = mode;
       connectedAt = lastMove = Date.now(); lastT = -1;
       if (recorded) { S.playFrom = from; S.playStartedAt = Date.now(); }
       stamp.textContent = label();
+      statsDraw();
+      if (!upgraded) { upgraded = true; connect(0, want); }
     };
     const failed = () => {
       if (gen !== playGen) return;
-      // A browser that can't play this codec at all: use the picture stream.
-      if (useVideo && !everPlayed && el.error && el.error.code === 4) { play(t, true); return; }
+      // This browser can't play the video at all: step down to the next way.
+      if (video && el.error && el.error.code === 4 && pending === el) {
+        const next = MODES.indexOf(mode) + 1;
+        if (next < MODES.length && !everPlayed) { play(t, next); return; }
+        if (stream !== first) { pending = null; closeMedia(el); el.remove(); upgraded = true; return; } // keep the substream
+      }
       if (pending === el) { pending = null; closeMedia(el); el.remove(); }
       else if (!recorded) stamp.textContent = "Reconnecting…";
       if (!everPlayed && retries >= 2) stamp.textContent = recorded ? "No recording at this time" : "Camera unavailable — retrying";
       scheduleRetry();
     };
-    if (useVideo) { el.onplaying = ready; el.onerror = failed; el.onended = failed; }
+    if (video) { el.onplaying = ready; el.onerror = failed; el.onended = failed; }
     else {
       el.onload = ready; el.onerror = failed; // load = first picture arrived
       setTimeout(() => { if (pending === el && el.naturalWidth > 0) ready(); }, 4000);
     }
     pending = el; pendingAt = Date.now();
+    const shown = showing();
     shown.parentNode.insertBefore(el, shown);
-    el.src = src(from);
-    if (useVideo) el.play().catch(() => {});
+    el.src = src(from, stream, mode);
+    if (video) el.play().catch(() => {});
   };
 
   if (recorded) {
@@ -471,38 +509,113 @@ function play(t, forceMjpeg) {
   }
   stamp.textContent = recorded ? label() : "LIVE";
   startTimeline();
-  connect(t);
+  connect(t, first);
 
   watchTimer = setInterval(() => {
     if (gen !== playGen || retryTimer) return;
     if (pending) {
-      if (Date.now() - pendingAt > CONNECT_MS) { closeMedia(pending); pending.remove(); pending = null; scheduleRetry(); }
-      return;
+      if (Date.now() - pendingAt > CONNECT_MS) {
+        closeMedia(pending); pending.remove(); pending = null;
+        if (everPlayed && !upgraded) upgraded = true; // main stream won't start: stay on the substream
+        else scheduleRetry();
+      }
+      if (!everPlayed) return;
     }
-    if (useVideo) {
-      const v = $("video");
+    const shown = showing();
+    if (shown.tagName === "VIDEO") {
+      const v = shown;
       if (v.paused && !v.ended) v.play().catch(() => {});
       if (v.currentTime !== lastT) { lastT = v.currentTime; lastMove = Date.now(); }
       else if (Date.now() - lastMove > STALL_MS) { // picture stopped moving
         lastMove = Date.now();
         if (!recorded) stamp.textContent = "Reconnecting…";
-        connect(recorded ? position() : 0);
+        connect(recorded ? position() : 0, want);
         return;
       }
-      // Stay near the live edge: progressive video otherwise drifts behind.
+      // Stay near the live edge. The server starts with the camera's latest
+      // keyframe (up to a few seconds old), and progressive video drifts behind.
+      // Live video can't be seeked (the browser would restart the download), so
+      // play a little faster until it has caught up.
       const b = v.buffered;
-      if (!recorded && b.length && b.end(b.length - 1) - v.currentTime > 2.5) v.currentTime = b.end(b.length - 1) - 0.4;
+      if (!recorded && b.length) {
+        const behind = b.end(b.length - 1) - v.currentTime;
+        const rate = behind > 2 ? 1.5 : behind > 0.8 ? 1.15 : 1;
+        if (v.playbackRate !== rate) v.playbackRate = rate;
+      }
     } else if (Date.now() - lastSample >= 3000) {
       // A picture stream gives no sign when it stops: compare a small copy of the
       // picture every 3 s; unchanged for 12 s means it froze.
       lastSample = Date.now();
-      const sig = pictureSig($("stream"));
+      const sig = pictureSig(shown);
       if (sig !== lastSig) { lastSig = sig; lastMove = Date.now(); }
-      else if (Date.now() - lastMove > 12000) { lastMove = Date.now(); connect(recorded ? position() : 0); return; }
+      else if (Date.now() - lastMove > 12000) { lastMove = Date.now(); connect(recorded ? position() : 0, want); return; }
     }
-    if (!recorded && Date.now() - connectedAt > REFRESH_MS) { connectedAt = Date.now(); connect(0); }
+    if (!pending && !recorded && Date.now() - connectedAt > REFRESH_MS) { connectedAt = Date.now(); connect(0, want); }
   }, 1000);
 }
+
+// ---------- Status bar: what the live view is doing ----------
+// Picture size, codec and frame rate, the camera's bitrate, the round trip to the
+// server from this device, how far behind live the video is, how long the stream
+// has been up, and the camera's last motion.
+let statsTimer = 0, motionAt = 0;
+const ST = { rtt: -1, last: null, lastFetch: 0 };
+function statsStart() {
+  ST.rtt = -1; ST.last = null; ST.lastFetch = 0;
+  statsDraw();
+  if (!statsTimer) statsTimer = setInterval(statsPoll, 2000);
+  statsPoll();
+}
+function statsStop() { clearInterval(statsTimer); statsTimer = 0; }
+async function statsPoll() {
+  if (!S.cam || document.hidden) return;
+  const id = S.cam.id, t0 = performance.now();
+  try {
+    const c = await api(`/api/cameras/${id}`);
+    if (!S.cam || S.cam.id !== id) return;
+    ST.rtt = performance.now() - t0;
+    S.cam.status = c.status; // fresh status for the next stream choice too
+    if (Date.now() - ST.lastFetch > 15000 || (c.status && c.status.motion && Date.now() - motionAt > 5000)) {
+      ST.lastFetch = Date.now();
+      if (c.status && c.status.motion) motionAt = Date.now();
+      const ev = await api(`/api/events?camera=${id}&kind=motion&limit=1&newest=1`);
+      if (S.cam && S.cam.id === id) ST.last = ev && ev.length ? ev[0] : null;
+    }
+  } catch (e) { ST.rtt = -1; }
+  statsDraw();
+}
+const ago = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m" : Math.floor(s / 86400) + "d " + Math.floor(s % 86400 / 3600) + "h"; };
+function statsDraw() {
+  const box = $("stats");
+  if (!S.cam) { box.innerHTML = ""; return; }
+  const status = S.cam.status || {};
+  const stream = shownVideo.stream || (S.hd || S.playFrom ? "main" : "sub");
+  const st = status[stream] || status.main || {};
+  const live = !S.playFrom && !S.paused;
+  const parts = [];
+  const online = st.state === "online";
+  parts.push(`<span class="${online ? "ok" : "bad"}" title="Stream shown: ${stream === "main" ? "main (HD)" : "substream (SD)"}">● ${stream === "main" ? "HD" : "SD"}</span>`);
+  if (st.width) {
+    const codec = (st.codec || "").toUpperCase().replace("HEVC", "H.265").replace("H264", "H.264");
+    const how = shownVideo.mode === "h264" ? `${codec}→H.264` : shownVideo.mode === "mjpeg" ? `${codec}→JPEG` : codec;
+    parts.push(`<span title="Picture size, video format${shownVideo.mode === "h264" ? " (converted by the server for this browser)" : ""} and frame rate">${st.width}×${st.height} · ${how} · ${Math.round(st.fps || 0)} fps</span>`);
+  }
+  if (st.bitrate_bps) parts.push(`<span title="Bitrate from the camera">${(st.bitrate_bps / 1e6).toFixed(st.bitrate_bps < 1e7 ? 1 : 0)} Mb/s</span>`);
+  if (ST.rtt >= 0) parts.push(`<span class="${ST.rtt > 300 ? "warn" : ""}" title="Round trip from this device to the server">Ping ${Math.round(ST.rtt)} ms</span>`);
+  const v = $("video");
+  if (live && !v.classList.contains("hidden") && v.buffered.length) {
+    const d = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
+    parts.push(`<span title="How far the picture is behind the newest video received">Delay ${d.toFixed(1)} s</span>`);
+  }
+  if (online && st.since) parts.push(`<span title="Stream up since ${esc(new Date(st.since).toLocaleString())}">Up ${ago(Date.now() - st.since)}</span>`);
+  if (status.motion) parts.push(`<span class="warn" title="Motion right now">Motion now</span>`);
+  else if (ST.last) parts.push(`<span title="Last motion: ${esc(new Date(ST.last.start).toLocaleString())}">Motion ${ago(Date.now() - ST.last.start)} ago${ST.last.objects ? " · " + esc(ST.last.objects.replace(/,/g, ", ")) : ""}</span>`);
+  else if (ST.lastFetch) parts.push(`<span title="No motion recorded for this camera">No motion yet</span>`);
+  const html = parts.join("");
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+setInterval(() => { if (S.cam && !document.hidden) statsDraw(); }, 1000);
+
 function setHD(on) {
   S.hd = on; localStorage.setItem("ipvexa_hd", on ? "1" : "0");
   $("qHD").classList.toggle("on", on); $("qSD").classList.toggle("on", !on);
@@ -617,7 +730,7 @@ function tlChanged() {
   tlStrip(); tlDraw();
 }
 function tlTick() {
-  if (!S.cam) return;
+  if (!S.cam || document.hidden) return;
   // Keep the playhead in view while playing.
   const p = position(), span = TL.end - TL.start;
   if (TL.follow && !S.paused && (p > TL.start + span * 0.92 || p < TL.start)) { TL.end = p + span * 0.25; TL.start = TL.end - span; tlChanged(); }
@@ -633,7 +746,7 @@ function tlTick() {
   $("dateBtn").classList.toggle("rec", !!S.playFrom || S.paused);
 }
 function startTimeline() {
-  if (!TL.drawTimer) TL.drawTimer = setInterval(tlTick, 250);
+  if (!TL.drawTimer) TL.drawTimer = setInterval(tlTick, 500);
   tlTick();
 }
 setInterval(() => { if (S.cam && !document.hidden) tlFetch(); }, 10000);

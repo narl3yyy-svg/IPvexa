@@ -17,19 +17,21 @@ import (
 //	GET /api/cameras/{id}/mjpeg   multipart JPEG: works in every browser in an <img>
 //	GET /api/cameras/{id}/fmp4    fragmented MP4 for <video>: full frame rate and
 //	                              quality, no re-encoding (H.264 everywhere; H.265
-//	                              only where the browser supports it)
+//	                              only where the browser supports it). &h264=1
+//	                              converts the video to H.264 for browsers that
+//	                              can't play the camera's H.265.
 //
 // Both take ?t=<ms> for the recording from that moment (sent in real time);
 // without it they stream live; &speed=<1-16> plays the recording faster. mjpeg
-// also takes &w=<width> and &fps=<1-15>.
+// also takes &w=<width> and &fps=<1-25>.
 func (s *Server) mjpeg(w http.ResponseWriter, r *http.Request) {
-	width := min(max(queryInt(r, "w", 640), 160), 1280)
-	fps := min(max(queryInt(r, "fps", 6), 1), 15)
+	width := min(max(queryInt(r, "w", 640), 160), 1920)
+	fps := min(max(queryInt(r, "fps", 6), 1), 25)
 	// A faster recording (?speed=) keeps the same number of pictures a second.
 	speed := min(max(queryInt(r, "speed", 1), 1), 16)
 	s.browserStream(w, r, "sub", []string{"-an", "-sn", "-threads", "1",
 		"-vf", fmt.Sprintf("setpts=PTS/%d,fps=%d,scale='min(%d,iw)':-2", speed, fps, width),
-		"-q:v", "7", "-f", "mpjpeg", "-boundary_tag", "ipvexa", "pipe:1"},
+		"-q:v", "4", "-f", "mpjpeg", "-boundary_tag", "ipvexa", "pipe:1"},
 		"multipart/x-mixed-replace;boundary=ipvexa")
 }
 
@@ -39,14 +41,32 @@ func (s *Server) fmp4(w http.ResponseWriter, r *http.Request) {
 		stream = "sub"
 	}
 	id, _ := pathID(r)
-	out := []string{"-map", "0:v:0", "-c:v", "copy"}
-	// Browsers want H.265 in MP4 tagged "hvc1".
-	if st := s.Cams.Status(id); (stream == "main" && st.Main != nil && st.Main.Codec == "hevc") ||
-		(stream == "sub" && st.Sub != nil && st.Sub.Codec == "hevc") {
-		out = append(out, "-tag:v", "hvc1")
+	st := s.Cams.Status(id)
+	hevc := (stream == "main" && st.Main != nil && st.Main.Codec == "hevc") ||
+		(stream == "sub" && st.Sub != nil && st.Sub.Codec == "hevc")
+	s.browserStream(w, r, stream, fmp4Args(hevc, r.URL.Query().Get("h264") == "1"), "video/mp4")
+}
+
+// fmp4Args is ffmpeg's output for browser video. Fragments are cut every
+// 100 ms as well as at each keyframe: cut only at keyframes, the browser gets
+// nothing until the camera's next keyframe (often 2-8 s away) and then the
+// video comes in bursts of a whole keyframe interval, which plays choppily.
+func fmp4Args(hevc, toH264 bool) []string {
+	out := []string{"-map", "0:v:0", "-an", "-sn"}
+	switch {
+	case toH264:
+		// Most browsers outside Apple's can't play H.265: convert it, quickly
+		// and with a short keyframe interval so the picture starts at once.
+		out = append(out, "-vf", "scale='min(1920,iw)':-2:flags=fast_bilinear,format=yuv420p",
+			"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "23",
+			"-g", "30", "-profile:v", "high", "-tag:v", "avc1")
+	case hevc:
+		out = append(out, "-c:v", "copy", "-tag:v", "hvc1") // browsers want H.265 in MP4 tagged "hvc1"
+	default:
+		out = append(out, "-c:v", "copy")
 	}
-	out = append(out, "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
-	s.browserStream(w, r, stream, out, "video/mp4")
+	return append(out, "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+		"-frag_duration", "100000", "-f", "mp4", "pipe:1")
 }
 
 // browserStream runs ffmpeg on a camera's live hub (or its recording from ?t=)
@@ -85,8 +105,11 @@ func (s *Server) browserStream(w http.ResponseWriter, r *http.Request, stream st
 		}
 		sub := hub.Subscribe()
 		defer sub.Close()
+		// No "nobuffer" flag: it holds back the hub's opening burst (the latest
+		// keyframe and what followed it) until seconds more live video arrives,
+		// which delayed the first picture by about a keyframe interval.
 		args := append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", hubInput[0], hubInput[1], hubInput[2], hubInput[3],
-			"-fflags", "+genpts+discardcorrupt+nobuffer", "-f", "mpegts", "-i", "pipe:0"}, out...)
+			"-fflags", "+genpts+discardcorrupt", "-f", "mpegts", "-i", "pipe:0"}, out...)
 		cmd = exec.CommandContext(ctx, s.FFmpeg, args...)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
