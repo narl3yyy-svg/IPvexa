@@ -8,6 +8,9 @@ Type=simple
 User=ipvexa
 Group=ipvexa
 SupplementaryGroups=video render
+# IPvexa never reports anything to anyone outside: keep ONNX Runtime (object
+# detection) from sending usage data to Microsoft. The server sets this itself too.
+Environment=ORT_DISABLE_TELEMETRY=1
 ExecStart=/usr/local/bin/ipvexa-server -data /var/lib/ipvexa -listen :7480
 Restart=always
 RestartSec=3

@@ -5,6 +5,7 @@ package ai
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"unsafe"
 
@@ -112,6 +113,11 @@ func cStr(s string) *byte {
 
 // loadORT opens the ONNX Runtime library at path.
 func loadORT(path string) (*ortLib, error) {
+	// IPvexa never sends anything to anyone outside. Recent ONNX Runtime builds
+	// report usage to Microsoft (mobile.events.data.microsoft.com) and keep an ID
+	// in ~/.cache/Microsoft; DisableTelemetryEvents below doesn't stop that, only
+	// this variable does, and it must be set before the library is loaded.
+	os.Setenv("ORT_DISABLE_TELEMETRY", "1")
 	h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
 		return nil, err
@@ -140,7 +146,7 @@ func loadORT(path string) (*ortLib, error) {
 		return nil, err
 	}
 	o.env = env
-	o.call(fnDisableTelemetryEvents, env)
+	o.call(fnDisableTelemetryEvents, env) // the older kind of telemetry
 	var mem uintptr
 	if err := o.check(o.call(fnCreateCpuMemoryInfo, ortArenaAllocator, ortMemTypeDefault, uintptr(unsafe.Pointer(&mem)))); err != nil {
 		return nil, err

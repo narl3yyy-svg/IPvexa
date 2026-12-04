@@ -161,6 +161,7 @@ if [[ $WHAT != client ]]; then
     <dict>
         <key>PATH</key><string>$HB/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>HOME</key><string>$HOME</string>
+        <key>ORT_DISABLE_TELEMETRY</key><string>1</string>
     </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>

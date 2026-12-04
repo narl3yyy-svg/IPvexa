@@ -187,6 +187,7 @@ Open **IPvexa**, sign in with the password the installer printed, and change it 
 - **Labels:** every motion event lists what moved, for example *person, car*. The event list shows PERSON, VEHICLE or ANIMAL, and phone alerts say "Person moving at 14:02".
 - **Speed:** the server times the model at start-up. Fast processors use YOLOX-S, the more accurate model. Small mini PCs switch to YOLOX-Tiny (about 80 ms on an Intel N150). Only pictures with motion are analysed.
 - **Setup:** the installer downloads [ONNX Runtime](https://github.com/microsoft/onnxruntime) and the [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) models from their official releases and checks their checksums. Without an internet connection, motion works as before without the filter; run the installer again later to add it. Set `IPVEXA_NO_AI=1` to turn AI off.
+- **Privacy:** detection runs entirely on the server. ONNX Runtime normally reports usage to Microsoft; IPvexa switches that off before loading it (`ORT_DISABLE_TELEMETRY=1`), so nothing is sent anywhere.
 
 </details>
 
