@@ -60,7 +60,7 @@
 
   /* Single camera */
   #view { padding: 0 0 20px; }
-  .player { position: relative; background: #000; aspect-ratio: 16/9; max-height: max(40vh, calc(100vh - 300px)); max-height: max(40dvh, calc(100dvh - 300px)); width: 100%; }
+  .player { position: relative; background: #000; aspect-ratio: 16/9; max-height: max(40vh, calc(100vh - 360px)); max-height: max(40dvh, calc(100dvh - 360px)); width: 100%; }
   .player img, .player video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
   /* A new connection loads out of sight and replaces the shown one once it plays. */
   .player .incoming { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
@@ -74,19 +74,30 @@
   .controls .row { display: flex; align-items: center; gap: 4px; }
   .controls .transport { justify-content: center; gap: 6px; margin-bottom: 6px; }
   .controls button { padding: 6px 10px; background: transparent; border-color: transparent; color: var(--dim); font-weight: 600; }
-  .controls .row:last-child > button { border-color: var(--border); padding: 4px 10px; font-size: 13px; }
+  .controls .bar > button { border-color: var(--border); padding: 4px 10px; font-size: 13px; }
   .controls button.on { background: #153a4d; color: var(--accent); border-color: #1f5f86; }
-  /* The status bar sits in the toolbar line; on narrow screens it gets a line of its own. */
   .controls .bar { flex-wrap: wrap; row-gap: 6px; }
-  .stats { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 12px;
-           font: 12px ui-monospace, monospace; color: var(--dim); }
-  .stats span { margin-right: 14px; white-space: nowrap; display: inline-block; }
-  @media (max-width: 1100px) { .stats { order: 9; flex-basis: 100%; white-space: normal; padding: 6px 0 0; border-top: 1px solid var(--border); } }
+  /* Status: labeled columns under the toolbar. */
+  .stats { display: flex; flex-wrap: wrap; row-gap: 10px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .stats:empty { display: none; }
+  .stats .st { padding: 0 16px; border-left: 1px solid var(--border); min-width: 0; }
+  .stats .st:first-child { padding-left: 2px; border-left: 0; }
+  .stats .k { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 2px; }
+  .stats .v { font: 13px ui-monospace, monospace; color: var(--text); white-space: nowrap; }
+  .stats .d { font: 11px ui-monospace, monospace; color: var(--dim); white-space: nowrap; margin-top: 1px; }
+  .stats .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .stats .dot.live { background: var(--online); } .stats .dot.rec { background: var(--accent); } .stats .dot.off { background: var(--live); }
+  @media (max-width: 700px) {
+    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .stats .st, .stats .st:first-child { padding: 0 6px 0 0; border-left: 0; }
+    .stats .v { overflow: hidden; text-overflow: ellipsis; }
+    .stats .d { white-space: normal; }
+  }
   .controls .speed { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
   .controls .speed button { border: 0; border-radius: 0; padding: 4px 8px; font-size: 13px; }
   .controls .speed #speedBtn { min-width: 42px; color: var(--text); }
   .controls .speed button.on { border-color: transparent; }
-  .stats .ok { color: var(--online); } .stats .bad { color: var(--live); } .stats .warn { color: var(--warn); }
+  .stats .warn { color: var(--warn); }
   .controls #playBtn { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: #fff; font-size: 16px; padding: 0; }
   .grow { flex: 1; }
   .selbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px 6px 4px 10px; background: #1f3a52; border: 1px solid #2f6aa0; border-radius: 8px; color: #cfe6ff; font-size: 13px; }
@@ -218,7 +229,7 @@
       <div class="row bar">
         <span class="speed" id="speedWrap"><button id="slower" title="Slower playback" aria-label="Slower playback">◀</button><button id="speedBtn" title="Playback speed: tap for normal speed">1×</button><button id="faster" title="Faster playback" aria-label="Faster playback">▶</button></span>
         <button id="selBtn" title="Select part of the timeline to save: drag on the timeline (or Shift+drag with a mouse)">Select</button>
-        <div class="stats" id="stats" aria-live="off"></div>
+        <span class="grow"></span>
         <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
         <span class="spanwrap"><button id="spanBtn" title="Show 1 hour, 1 day, 1 week, or the whole day" aria-haspopup="menu" aria-expanded="false">2h ▾</button>
           <div class="spanmenu hidden" id="spanMenu" role="menu"><button role="menuitem" data-v="3600000">1 hour</button><button role="menuitem" data-v="86400000">1 day</button><button role="menuitem" data-v="604800000">1 week</button><button role="menuitem" data-v="day">Whole day</button></div></span>
@@ -226,6 +237,7 @@
         <span class="grow"></span>
         <span class="seg" title="Picture quality"><button id="qSD" class="on">SD</button><button id="qHD">HD</button></span>
       </div>
+      <div class="stats" id="stats" aria-live="off"></div>
     </div>
     <div class="cliphead"><h3>Motion</h3><span class="n" id="clipInfo"></span>
       <span class="seg" id="clipKind"><button data-k="all" class="on">All</button><button data-k="person">People</button><button data-k="vehicle">Vehicles</button></span></div>
@@ -593,32 +605,41 @@ async function statsPoll() {
 const ago = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m" : Math.floor(s / 86400) + "d " + Math.floor(s % 86400 / 3600) + "h"; };
 function statsDraw() {
   const box = $("stats");
-  if (!S.cam) { box.innerHTML = ""; return; }
+  if (!S.cam) { box.innerHTML = box.dataset.html = ""; return; }
   const status = S.cam.status || {};
   const stream = shownVideo.stream || (S.hd || S.playFrom ? "main" : "sub");
   const st = status[stream] || status.main || {};
-  const live = !S.playFrom && !S.paused;
-  const parts = [];
+  const playback = !!S.playFrom || S.paused;
   const online = st.state === "online";
-  parts.push(`<span class="${online ? "ok" : "bad"}" title="Stream shown: ${stream === "main" ? "main (HD)" : "substream (SD)"}">● ${stream === "main" ? "HD" : "SD"}</span>`);
+  // One column: a label, its value, and an optional detail line under it.
+  const cols = [];
+  const col = (label, value, detail, title, cls) => cols.push(
+    `<div class="st"${title ? ` title="${esc(title)}"` : ""}><div class="k">${label}</div>` +
+    `<div class="v${cls ? " " + cls : ""}">${value}</div>${detail ? `<div class="d">${detail}</div>` : ""}</div>`);
+  // Green: live. Blue: playing a recording. Red: the camera's stream is down.
+  const dot = playback ? "rec" : online ? "live" : "off";
+  col("Stream", `<span class="dot ${dot}"></span>${stream === "main" ? "HD" : "SD"}`, "",
+    (playback ? "Playing a recording" : online ? "Live" : "The camera's stream is offline") + (stream === "main" ? ", main stream" : ", substream"));
   if (st.width) {
     const codec = (st.codec || "").toUpperCase().replace("HEVC", "H.265").replace("H264", "H.264");
-    const how = shownVideo.mode === "h264" ? `${codec}→H.264` : shownVideo.mode === "mjpeg" ? `${codec}→JPEG` : codec;
-    parts.push(`<span title="Picture size, video format${shownVideo.mode === "h264" ? " (converted by the server for this browser)" : ""} and frame rate">${st.width}×${st.height} · ${how} · ${Math.round(st.fps || 0)} fps</span>`);
+    const how = shownVideo.mode === "h264" ? `${codec} → H.264` : shownVideo.mode === "mjpeg" ? `${codec} → JPEG` : codec;
+    col("Video", `${st.width}×${st.height}`, `${esc(how)} · ${Math.round(st.fps || 0)} fps`,
+      shownVideo.mode === "h264" ? "The server converts the camera's H.265 to H.264 for this browser" : "");
   }
-  if (st.bitrate_bps) parts.push(`<span title="Bitrate from the camera">${(st.bitrate_bps / 1e6).toFixed(st.bitrate_bps < 1e7 ? 1 : 0)} Mb/s</span>`);
-  if (ST.rtt >= 0) parts.push(`<span class="${ST.rtt > 300 ? "warn" : ""}" title="Round trip from this device to the server">Ping ${Math.round(ST.rtt)} ms</span>`);
+  if (st.bitrate_bps) col("Bitrate", `${(st.bitrate_bps / 1e6).toFixed(st.bitrate_bps < 1e7 ? 1 : 0)} Mb/s`, "", "From the camera");
+  if (ST.rtt >= 0) col("Ping", `${Math.round(ST.rtt)} ms`, "", "Round trip from this device to the server", ST.rtt > 300 ? "warn" : "");
   const v = $("video");
-  if (live && !v.classList.contains("hidden") && v.buffered.length) {
+  if (!playback && !v.classList.contains("hidden") && v.buffered.length) {
     const d = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
-    parts.push(`<span title="How far the picture is behind the newest video received">Delay ${d.toFixed(1)} s</span>`);
+    col("Delay", `${d.toFixed(1)} s`, "", "How far the picture is behind the newest video received");
   }
-  if (online && st.since) parts.push(`<span title="Stream up since ${esc(new Date(st.since).toLocaleString())}">Up ${ago(Date.now() - st.since)}</span>`);
-  if (status.motion) parts.push(`<span class="warn" title="Motion right now">Motion now</span>`);
-  else if (ST.last) parts.push(`<span title="Last motion: ${esc(new Date(ST.last.start).toLocaleString())}">Motion ${ago(Date.now() - ST.last.start)} ago${ST.last.objects ? " · " + esc(ST.last.objects.replace(/,/g, ", ")) : ""}</span>`);
-  else if (ST.lastFetch) parts.push(`<span title="No motion recorded for this camera">No motion yet</span>`);
-  const html = parts.join("");
-  if (box.innerHTML !== html) box.innerHTML = html;
+  if (online && st.since) col("Uptime", ago(Date.now() - st.since), "", "Stream up since " + new Date(st.since).toLocaleString());
+  if (status.motion) col("Last motion", "Now", "", "Motion right now", "warn");
+  else if (ST.last) col("Last motion", `${ago(Date.now() - ST.last.start)} ago`,
+    ST.last.objects ? esc(ST.last.objects.replace(/,/g, ", ")) : "", new Date(ST.last.start).toLocaleString());
+  else if (ST.lastFetch) col("Last motion", "None yet", "", "No motion recorded for this camera");
+  const html = cols.join("");
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; } // only when it changed (keeps tooltips steady)
 }
 setInterval(() => { if (S.cam && !document.hidden) statsDraw(); }, 1000);
 
