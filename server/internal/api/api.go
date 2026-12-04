@@ -29,7 +29,7 @@ import (
 	"ipvexa/internal/web"
 )
 
-const Version = "0.5.1"
+const Version = "0.5.2"
 
 type Server struct {
 	Store   *store.Store
