@@ -40,6 +40,12 @@ func (s *Store) FinishEvent(id, end int64, cells string, level float64, objects 
 	return err
 }
 
+// SetEventObjects updates what was seen moving in an event that is still going on.
+func (s *Store) SetEventObjects(id int64, objects string) error {
+	_, err := s.db.Exec(`UPDATE events SET objects=? WHERE id=?`, objects, id)
+	return err
+}
+
 func (s *Store) UpdateEventNote(id int64, note string) error {
 	res, err := s.db.Exec(`UPDATE events SET note=? WHERE id=? AND kind='bookmark'`, note, id)
 	if err != nil {

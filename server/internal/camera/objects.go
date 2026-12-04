@@ -21,6 +21,7 @@ import (
 const (
 	detectPending   = 400 * time.Millisecond
 	detectConfirmed = 2 * time.Second
+	detectNoPerson  = time.Second // confirmed, but no person seen yet
 	detectIdle      = 30 * time.Second
 	aiFPS           = 3 // pictures per second handed to the detector at most
 
@@ -29,6 +30,11 @@ const (
 	stillAfter = 20 * time.Second
 	forgetSeen = 10 * time.Minute
 	maxSeen    = 64
+	// An object missing from this many pictures in a row, for at least goneAfter
+	// since the first of them, has gone. Without this, a visitor who waited at the
+	// front door made the doorstep "scenery", and the next person there didn't count.
+	goneMisses = 3
+	goneAfter  = 10 * time.Second
 )
 
 // WantedObjects returns the object groups a camera's motion is limited to, or nil
@@ -78,6 +84,8 @@ type sighting struct {
 	group       ai.Group
 	box         ai.Box
 	first, last int64
+	misses      int   // pictures in a row it wasn't in
+	missedAt    int64 // the first of them
 }
 
 func newObjectGate(eng *ai.Engine, setting string) *objectGate {
@@ -197,6 +205,8 @@ func (g *objectGate) run(ctx context.Context) {
 		every := detectIdle
 		if g.active && !g.matched {
 			every = detectPending
+		} else if g.active && !g.labels[string(ai.People)] {
+			every = detectNoPerson
 		} else if g.active {
 			every = detectConfirmed
 		}
@@ -230,6 +240,13 @@ func (g *objectGate) evaluate(objs []ai.Object, at int64) {
 			moving = moving.Or(m.cells)
 		}
 	}
+	for i := range g.seen {
+		s := &g.seen[i]
+		if s.misses == 0 {
+			s.missedAt = at
+		}
+		s.misses++ // until it's found in this picture
+	}
 	for _, o := range objs {
 		grp := o.Group()
 		if grp == "" {
@@ -244,6 +261,13 @@ func (g *objectGate) evaluate(objs []ai.Object, at int64) {
 			g.matched = true
 		}
 	}
+	keep := g.seen[:0]
+	for _, s := range g.seen {
+		if s.misses < goneMisses || at-s.missedAt < goneAfter.Milliseconds() {
+			keep = append(keep, s)
+		}
+	}
+	g.seen = keep
 }
 
 // sight remembers an object and reports whether it has been standing in that
@@ -259,7 +283,7 @@ func (g *objectGate) sight(grp ai.Group, b ai.Box, at int64) bool {
 	for i := range g.seen {
 		s := &g.seen[i]
 		if s.group == grp && s.box.IoU(b) >= 0.6 {
-			s.last = at
+			s.last, s.misses = at, 0
 			return at-s.first >= stillAfter.Milliseconds()
 		}
 	}

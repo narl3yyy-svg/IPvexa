@@ -42,9 +42,11 @@ func (m *Manager) runMotion(ctx context.Context, r *running) {
 	}
 
 	var openID int64
+	var openObjects string    // what the open event has been saved with
 	var pending *motion.Event // motion waiting for a wanted object
 	open := func(e motion.Event) {
-		ev := store.Event{CameraID: r.cam.ID, Kind: "motion", Start: e.Start, Cells: e.Cells.String(), Level: e.Peak, Objects: gate.objects()}
+		openObjects = gate.objects()
+		ev := store.Event{CameraID: r.cam.ID, Kind: "motion", Start: e.Start, Cells: e.Cells.String(), Level: e.Peak, Objects: openObjects}
 		if err := m.Store.AddEvent(&ev); err != nil {
 			slog.Warn("motion: save event", "camera", r.cam.ID, "err", err)
 			return
@@ -106,6 +108,15 @@ func (m *Manager) runMotion(ctx context.Context, r *running) {
 				e := *pending
 				pending = nil
 				open(e)
+			}
+			// Show who or what is moving while the event still goes on (the app's
+			// People filter and the event list read it), not only once it ends.
+			if openID != 0 {
+				if o := gate.objects(); o != openObjects {
+					if err := m.Store.SetEventObjects(openID, o); err == nil {
+						openObjects = o
+					}
+				}
 			}
 		})
 		// The stream stopped or restarted: close any open event, then retry.

@@ -95,6 +95,79 @@ func TestGateVehicles(t *testing.T) {
 	}
 }
 
+// At a front door everyone stands on the same doorstep. A visitor who waited
+// there didn't make the next one "part of the scenery".
+func TestGateFrontDoorVisitors(t *testing.T) {
+	g := testGate("")
+	door := ai.Box{X: 0.4, Y: 0.2, W: 0.2, H: 0.6}
+	person := ai.Object{Label: "person", Score: 0.8, Box: door}
+	// The first visitor waits at the door for half a minute.
+	g.begin()
+	for at := int64(0); at <= 30000; at += 1000 {
+		g.addMotion(at, cellsIn(door))
+		g.evaluate([]ai.Object{person}, at)
+	}
+	if got := g.end(); got != "person" {
+		t.Fatalf("first visitor: %q", got)
+	}
+	// Gone: the detector looks now and then and sees nobody.
+	g.evaluate(nil, 60000)
+	g.evaluate(nil, 90000)
+	g.evaluate(nil, 120000)
+	// Two minutes later the next one stands in the same place.
+	g.begin()
+	g.addMotion(150000, cellsIn(door))
+	g.evaluate([]ai.Object{person}, 150000)
+	if got := g.end(); got != "person" {
+		t.Fatalf("second visitor at the same door: %q", got)
+	}
+}
+
+// Something the detector mistakes for a person stands by the door all day (a
+// reflection, a coat). A real person in front of it still counts.
+func TestGatePersonInFrontOfLookalike(t *testing.T) {
+	g := testGate("people")
+	fake := ai.Object{Label: "person", Score: 0.55, Box: ai.Box{X: 0.45, Y: 0.25, W: 0.12, H: 0.4}}
+	for at := int64(0); at <= 600000; at += 30000 {
+		g.evaluate([]ai.Object{fake}, at)
+	}
+	g.begin()
+	// Wind moves the coat: not a person.
+	g.addMotion(601000, cellsIn(fake.Box))
+	g.evaluate([]ai.Object{fake}, 601000)
+	if g.isMatched() {
+		t.Fatal("the lookalike confirmed the event")
+	}
+	real := ai.Object{Label: "person", Score: 0.9, Box: ai.Box{X: 0.38, Y: 0.15, W: 0.22, H: 0.65}}
+	g.addMotion(602000, cellsIn(real.Box))
+	g.evaluate([]ai.Object{fake, real}, 602000)
+	if !g.isMatched() {
+		t.Fatal("a person at the door didn't confirm the event")
+	}
+}
+
+// A parked car that someone walks in front of for a moment is still parked.
+func TestGateParkedCarHiddenForAMoment(t *testing.T) {
+	g := testGate("vehicles")
+	parked := ai.Object{Label: "car", Score: 0.9, Box: ai.Box{X: 0.6, Y: 0.6, W: 0.2, H: 0.2}}
+	g.evaluate([]ai.Object{parked}, 0)
+	g.evaluate([]ai.Object{parked}, 30000)
+	g.begin()
+	walker := ai.Object{Label: "person", Score: 0.8, Box: ai.Box{X: 0.62, Y: 0.5, W: 0.08, H: 0.3}}
+	for _, at := range []int64{40000, 40400, 40800} { // the car is hidden
+		g.addMotion(at, cellsIn(walker.Box))
+		g.evaluate([]ai.Object{walker}, at)
+	}
+	g.addMotion(41200, cellsIn(parked.Box))
+	g.evaluate([]ai.Object{parked}, 41200)
+	if g.isMatched() {
+		t.Fatal("the parked car counted as moving after being hidden for a moment")
+	}
+	if got := g.end(); got != "person" {
+		t.Errorf("objects %q", got)
+	}
+}
+
 func TestReadPAM(t *testing.T) {
 	pic := "P7\nWIDTH 2\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n" + "abcdef" +
 		"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n" + "xyz"
