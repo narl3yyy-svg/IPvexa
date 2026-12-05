@@ -39,6 +39,8 @@ Rectangle {
     signal fitPicked(string fit)            // maximize frames: fit | fill | stretch
     property real selectedFps: 0
     property bool interactive: true   // false on video-wall windows: no editing
+    property bool locked: false       // a locked layout: no moving, resizing, adding or removing
+    readonly property bool editing: interactive && !locked
     signal backgroundMenuRequested()
 
     readonly property var items: layout && layout.items ? layout.items : []
@@ -101,7 +103,7 @@ Rectangle {
             border.color: cellDrop.containsDrag ? Theme.accent : "#1c2428"
             border.width: 1
             Column {
-                visible: root.interactive
+                visible: root.editing
                 anchors.centerIn: parent
                 spacing: 4
                 opacity: cellDrop.containsDrag ? 1 : cellHover.hovered ? 0.8 : 0.35
@@ -117,7 +119,7 @@ Rectangle {
             HoverHandler { id: cellHover }
             DropArea {
                 id: cellDrop
-                enabled: root.interactive
+                enabled: root.editing
                 anchors.fill: parent
                 keys: ["camera", "tile"]
                 onDropped: (ev) => {
@@ -158,7 +160,8 @@ Rectangle {
             showSelection: root.showSelection
             followsTimeline: root.syncPlayback || selected
             zoomState: it.z
-            editable: root.interactive
+            editable: root.editing
+            showSettings: root.interactive
             visible: root.maximizedIndex < 0 || isMax
             z: isMax ? 2 : selected ? 1 : 0
             x: isMax ? root.pad : root.px(it.x) + root.gap / 2
@@ -198,7 +201,7 @@ Rectangle {
 
     // ---- Borders between tiles: drag to widen or shrink columns and rows ----
     Repeater {
-        model: root.interactive && root.maximizedIndex < 0 && root.items.length > 0
+        model: root.editing && root.maximizedIndex < 0 && root.items.length > 0
                ? LE.borderSegments(root.layout, "cols").map(function (s) { s.axis = "cols"; return s })
                    .concat(LE.borderSegments(root.layout, "rows").map(function (s) { s.axis = "rows"; return s }))
                : []

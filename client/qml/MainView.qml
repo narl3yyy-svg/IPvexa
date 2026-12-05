@@ -65,8 +65,10 @@ Item {
         store.tabs = JSON.stringify(tabs)
         store.active = active
     }
-    // Replace the active layout with fn(active layout).
-    function update(fn) {
+    // Replace the active layout with fn(active layout). A locked layout only takes
+    // changes that don't alter it (whileLocked: per-tile quality and zoom).
+    function update(fn, whileLocked) {
+        if (cur.locked && !whileLocked) { lockedNotice(); return }
         var next = fn(cur)
         if (!next) return
         next.name = active
@@ -112,6 +114,12 @@ Item {
         if (active === oldName) active = newName
         persist()
     }
+    // Lock or unlock a layout (any open tab, not only the active one).
+    function setLayoutLocked(name, on) {
+        layouts = layouts.map(function (l) { return l.name === name ? LE.setLocked(l, on) : l })
+        persist()
+    }
+    function lockedNotice() { lockedTimer.restart() }
     function duplicateLayout(name) {
         var l = findLayout(name)
         if (!l) return
@@ -122,6 +130,8 @@ Item {
     }
     function deleteLayout(name) {
         if (layouts.length <= 1) return
+        var dl = findLayout(name)
+        if (dl && dl.locked) { lockedNotice(); return }
         layouts = layouts.filter(function (l) { return l.name !== name })
         tabs = tabs.filter(function (t) { return t !== name })
         if (tabs.length === 0) tabs = [layouts[0].name]
@@ -343,6 +353,7 @@ Item {
                             id: tabItem
                             required property string modelData
                             readonly property bool isActive: modelData === root.active
+                            readonly property bool locked: { var l = root.findLayout(modelData); return !!(l && l.locked) }
                             readonly property bool showClose: root.tabs.length > 1 && (tabMa.containsMouse || isActive || closeMa.containsMouse)
                             Layout.fillHeight: true
                             Layout.preferredWidth: Math.min(220, tabLabel.implicitWidth + 82)
@@ -367,7 +378,7 @@ Item {
                                 anchors.left: parent.left
                                 anchors.leftMargin: 14
                                 anchors.verticalCenter: parent.verticalCenter
-                                kind: "layout"; width: 12; height: 12
+                                kind: tabItem.locked ? "lock" : "layout"; width: 12; height: 12
                                 color: tabItem.isActive ? Theme.accent : Theme.textFaint
                             }
                             Text {
@@ -400,6 +411,7 @@ Item {
                                 id: tabMenu
                                 MenuItem { text: "Rename…"; onTriggered: { renameDialog.target = tabItem.modelData; renameDialog.open() } }
                                 MenuItem { text: "Duplicate"; onTriggered: root.duplicateLayout(tabItem.modelData) }
+                                MenuItem { text: tabItem.locked ? "Unlock layout" : "Lock layout"; onTriggered: root.setLayoutLocked(tabItem.modelData, !tabItem.locked) }
                                 MenuItem { text: "Close tab"; enabled: root.tabs.length > 1; onTriggered: root.closeTab(tabItem.modelData) }
                                 MenuSeparator {}
                                 Menu {
@@ -586,24 +598,48 @@ Item {
                                 // Grid size
                                 ToolText { text: "Grid"; color: Theme.textFaint; font.pixelSize: 11 }
                                 Stepper {
+                                    enabled: !root.cur.locked; opacity: enabled ? 1 : 0.4
                                     value: root.cur.cols; suffix: "cols"
                                     onDecrement: root.update(function (l) { return LE.setGrid(l, l.cols - 1, l.rows) })
                                     onIncrement: root.update(function (l) { return LE.setGrid(l, l.cols + 1, l.rows) })
                                 }
                                 Stepper {
+                                    enabled: !root.cur.locked; opacity: enabled ? 1 : 0.4
                                     value: root.cur.rows; suffix: "rows"
                                     onDecrement: root.update(function (l) { return LE.setGrid(l, l.cols, l.rows - 1) })
                                     onIncrement: root.update(function (l) { return LE.setGrid(l, l.cols, l.rows + 1) })
                                 }
                                 IconButton {
                                     text: "Auto-arrange"
-                                    enabled: root.cur.items.length > 0
-                                    tip: "Arrange these cameras to fill the screen with no empty tiles (for example 5 cameras: 2 on top, 3 below). Drag the borders between tiles to resize them."
+                                    enabled: root.cur.items.length > 0 && !root.cur.locked
+                                    tip: "Arrange these cameras to fill the screen with no empty tiles (for example 5 cameras: 2 on top, 3 below; the ▾ beside it puts more on top). Drag the borders between tiles to resize them."
                                     onClicked: root.update(function (l) { return LE.fillScreen(l) })
+                                }
+                                IconButton {
+                                    id: arrangeMore
+                                    visible: LE.unevenRows(root.cur.items.length)
+                                    enabled: !root.cur.locked
+                                    iconKind: "down"; iconSize: 10; size: 22
+                                    tip: "More cameras on top or below"
+                                    onClicked: arrangeMenu.popup(arrangeMore, 0, arrangeMore.height)
+                                    Menu {
+                                        id: arrangeMenu
+                                        MenuItem {
+                                            text: "More cameras on top"
+                                            checkable: true; checked: !!root.cur.moreTop
+                                            onTriggered: root.update(function (l) { return LE.fillScreen(l, true) })
+                                        }
+                                        MenuItem {
+                                            text: "More cameras below"
+                                            checkable: true; checked: !root.cur.moreTop
+                                            onTriggered: root.update(function (l) { return LE.fillScreen(l, false) })
+                                        }
+                                    }
                                 }
                                 ToolSep {}
                                 ToolText { text: "Tiles"; color: Theme.textFaint; font.pixelSize: 11 }
                                 Segmented {
+                                    enabled: !root.cur.locked; opacity: enabled ? 1 : 0.4
                                     value: root.cur.aspect
                                     options: [{ value: "16:9", label: "16:9", tip: "Widescreen tiles" },
                                               { value: "4:3", label: "4:3", tip: "Classic 4:3 tiles" },
@@ -631,6 +667,14 @@ Item {
                             }
                         }
                         ToolSep { visible: toolScroll.interactive }
+                        IconButton {
+                            iconKind: root.cur.locked ? "lock" : "unlock"
+                            text: root.cur.locked ? "Locked" : ""
+                            active: !!root.cur.locked
+                            tip: root.cur.locked ? "This layout is locked: cameras can't be removed, moved or added. Click to unlock."
+                                                 : "Lock this layout so cameras can't be removed, moved or added by accident"
+                            onClicked: root.setLayoutLocked(root.active, !root.cur.locked)
+                        }
                         IconButton {
                             text: root.touring ? "Touring · " + root.tourSeconds + " s" : "Tour"
                             active: root.touring
@@ -673,6 +717,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     layout: root.cur
+                    locked: !!root.cur.locked
                     selectedIndex: root.selectedIndex
                     maximizedIndex: root.maximizedIndex
                     edge: root.fullscreenMode ? 0 : 8
@@ -715,8 +760,8 @@ Item {
                     onCameraDropped: (cam, x, y) => root.update(function (l) { return LE.addCamera(l, cam, x, y) })
                     onItemMoved: (i, x, y) => root.update(function (l) { return LE.moveItem(l, i, x, y) })
                     onItemResized: (i, w, h) => root.update(function (l) { return LE.resizeItem(l, i, w, h) })
-                    onItemQualityPicked: (i, q) => root.update(function (l) { return LE.setQuality(l, i, q) })
-                    onItemZoomCommitted: (i, z) => root.update(function (l) { return LE.setZoom(l, i, z) })
+                    onItemQualityPicked: (i, q) => root.update(function (l) { return LE.setQuality(l, i, q) }, true)
+                    onItemZoomCommitted: (i, z) => root.update(function (l) { return LE.setZoom(l, i, z) }, true)
                     onItemDuplicateRequested: (i) => root.update(function (l) { return LE.duplicateItem(l, i) })
                     onSizesCommitted: (cw, rh) => root.update(function (l) {
                         var c = LE.clone(l)
@@ -773,28 +818,34 @@ Item {
     Menu {
         id: sceneMenu
         MenuItem {
+            text: root.cur.locked ? "Unlock layout" : "Lock layout"
+            onTriggered: root.setLayoutLocked(root.active, !root.cur.locked)
+        }
+        MenuSeparator {}
+        MenuItem {
             text: "Fill the screen with these cameras"
-            enabled: root.cur.items.length > 0
+            enabled: root.cur.items.length > 0 && !root.cur.locked
             onTriggered: root.update(function (l) { return LE.fillScreen(l) })
         }
         MenuItem {
             text: "Make columns and rows equal"
-            enabled: LE.hasCustomSizes(root.cur)
+            enabled: LE.hasCustomSizes(root.cur) && !root.cur.locked
             onTriggered: root.update(function (l) { return LE.evenSizes(l) })
         }
         MenuItem {
             text: "Maximize frames"
+            enabled: !root.cur.locked
             checkable: true
             checked: root.cur.fit === "fill"
             onTriggered: root.update(function (l) { return LE.setFit(l, l.fit === "fill" ? "fit" : "fill") })
         }
         MenuSeparator {}
-        MenuItem { text: "Add column"; onTriggered: root.update(function (l) { return LE.setGrid(l, l.cols + 1, l.rows) }) }
-        MenuItem { text: "Add row"; onTriggered: root.update(function (l) { return LE.setGrid(l, l.cols, l.rows + 1) }) }
-        MenuItem { text: "Shrink grid to fit cameras"
+        MenuItem { enabled: !root.cur.locked; text: "Add column"; onTriggered: root.update(function (l) { return LE.setGrid(l, l.cols + 1, l.rows) }) }
+        MenuItem { enabled: !root.cur.locked; text: "Add row"; onTriggered: root.update(function (l) { return LE.setGrid(l, l.cols, l.rows + 1) }) }
+        MenuItem { enabled: !root.cur.locked; text: "Shrink grid to fit cameras"
             onTriggered: root.update(function (l) { var m = LE.minGrid(l); return LE.setGrid(l, m.cols, m.rows) }) }
         MenuSeparator {}
-        MenuItem { text: "Clear layout"; onTriggered: root.update(function (l) { var c = LE.clone(l); c.items = []; return c }) }
+        MenuItem { enabled: !root.cur.locked; text: "Clear layout"; onTriggered: root.update(function (l) { var c = LE.clone(l); c.items = []; return c }) }
         MenuItem { text: "New layout tab"; onTriggered: root.newLayout() }
     }
 
@@ -843,6 +894,32 @@ Item {
         MouseArea { id: exitMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.exitFullscreen() }
     }
     Timer { id: pillTimer; interval: 2500 }
+
+    // "This layout is locked" pill, shown for a moment when a change is refused.
+    Rectangle {
+        id: lockedPill
+        z: 51
+        visible: opacity > 0
+        opacity: lockedTimer.running ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: parent.height * 0.3
+        width: lockedRow.implicitWidth + 32
+        height: 34
+        radius: 17
+        color: "#e0161b1f"
+        border.color: "#40ffffff"
+        Row {
+            id: lockedRow
+            anchors.centerIn: parent
+            spacing: 8
+            TileIcon { anchors.verticalCenter: parent.verticalCenter; kind: "lock"; width: 13; height: 13; color: Theme.accent }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: "This layout is locked. Click the lock in the toolbar to change it."; color: "white"; font.pixelSize: 12 }
+        }
+        MouseArea { anchors.fill: parent; onClicked: lockedTimer.stop() }
+    }
+    Timer { id: lockedTimer; interval: 2800 }
     onFullscreenModeChanged: if (fullscreenMode) pillTimer.restart()
 
     ConfirmDialog {

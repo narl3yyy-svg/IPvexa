@@ -282,7 +282,8 @@ function leastCommonMultiple(a, b) { return a / greatestCommonDivisor(a, b) * b 
 
 // Rows of tiles that fill the whole screen with k cameras and no empty space:
 // e.g. 5 cameras = 2 on top and 3 below, on a 6-column grid (tiles 3 and 2 wide).
-function fillSlots(k) {
+// With moreOnTop the rows with more tiles come first (5 cameras = 3 on top, 2 below).
+function fillSlots(k, moreOnTop) {
     if (k <= 0) return { cols: 1, rows: 1, slots: [] }
     var start = Math.max(1, Math.round(Math.sqrt(k)))
     var tries = [start]
@@ -292,7 +293,7 @@ function fillSlots(k) {
         if (r > k || r > MAX_GRID) continue
         var base = Math.floor(k / r), extra = k % r
         var counts = []
-        for (var y = 0; y < r; y++) counts.push(base + (y >= r - extra ? 1 : 0)) // more tiles in the lower rows
+        for (var y = 0; y < r; y++) counts.push(base + ((moreOnTop ? y < extra : y >= r - extra) ? 1 : 0))
         var cols = 1
         for (var j = 0; j < counts.length; j++) cols = leastCommonMultiple(cols, counts[j])
         if (cols > MAX_GRID) continue
@@ -306,13 +307,24 @@ function fillSlots(k) {
     return presetSlots("4x4")
 }
 
+// Whether k cameras fill the screen only with rows of different lengths (then
+// the longer rows can go on top or below).
+function unevenRows(k) {
+    var fs = fillSlots(k)
+    for (var i = 0; i < fs.slots.length; i++) if (fs.slots[i].w !== fs.slots[0].w) return true
+    return false
+}
+
 // Re-arrange the layout's cameras (in their current order) to fill the screen.
 // Uneven rows need tiles of different widths, so the tiles then stretch to the
 // screen ("Fill"); cropping the video ("maximize frames") hides the black bars.
-function fillScreen(l) {
+// moreOnTop puts the longer rows first; left out, the layout's last choice is used.
+function fillScreen(l, moreOnTop) {
     var n = clone(l)
+    if (moreOnTop === true) n.moreTop = true
+    else if (moreOnTop === false) delete n.moreTop
     var old = n.items.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x })
-    var fs = fillSlots(old.length)
+    var fs = fillSlots(old.length, !!n.moreTop)
     n.cols = fs.cols; n.rows = fs.rows; n.items = []
     delete n.cw
     delete n.rh
@@ -363,6 +375,15 @@ function applyPreset(l, p) {
         if (old[i].z) it.z = old[i].z
         n.items.push(it)
     }
+    return n
+}
+
+// A locked layout can't be changed (cameras can't be removed, moved or added)
+// until it is unlocked; watching, zoom and per-tile quality still work.
+function setLocked(l, on) {
+    var n = clone(l)
+    if (on) n.locked = true
+    else delete n.locked
     return n
 }
 

@@ -124,7 +124,8 @@ Open **IPvexa**, sign in with the password the installer printed, and change it 
 - **Layouts:** drag cameras onto the grid.
   - Drag a tile to move or swap it, or drag its corner to resize it.
   - Drag the border between two tiles to change their sizes. Double-click a border to make them equal again.
-  - **Auto-arrange** fills the screen with no empty tiles.
+  - **Auto-arrange** fills the screen with no empty tiles. When the cameras don't split into equal rows (5 cameras: 2 and 3), the **▾** beside it puts more cameras on top or below; the layout remembers the choice.
+  - **Lock** (the padlock in the toolbar, or right-click the tab) stops cameras being removed, moved or added by accident. Watching, zoom, quality and playback still work. Click it again to unlock.
   - Layouts are tabs and save automatically.
 - **Tiles:** hover over a tile for its toolbar: smart search, info, full screen, settings and remove.
   - Double-click a tile to maximize it.

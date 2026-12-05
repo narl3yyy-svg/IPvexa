@@ -109,6 +109,15 @@ for (var k = 1; k <= 24; k++) {
 }
 var five = fillScreen(addCamera(addCamera(addCamera(addCamera(addCamera(make("5", 3, 3), 1), 2), 3), 4), 5))
 check("5 cameras: 2 on top, 3 below", five.rows === 2 && five.cols === 6 && at(five, 1).w === 3 && at(five, 3).w === 2 && five.aspect === "Fill")
+var fiveTop = fillScreen(five, true)
+check("5 cameras, more on top: 3 on top, 2 below", fiveTop.rows === 2 && fiveTop.cols === 6 && at(fiveTop, 1).w === 2 && at(fiveTop, 1).y === 0 && at(fiveTop, 4).w === 3 && at(fiveTop, 4).y === 1 && fiveTop.moreTop === true)
+check("auto-arrange remembers more on top", at(fillScreen(fiveTop), 4).y === 1 && at(fillScreen(fiveTop), 3).y === 0)
+check("and can go back to more below", fillScreen(fiveTop, false).moreTop === undefined && at(fillScreen(fiveTop, false), 3).y === 1)
+var sevenTop = fillScreen(autoLayout("7", [1, 2, 3, 4, 5, 6, 7]), true)
+function rowCounts(l) { var c = []; for (var y = 0; y < l.rows; y++) c.push(l.items.filter(function (i) { return i.y === y }).length); return c.join(",") }
+check("7 cameras: 2, 2, 3 or, more on top, 3, 2, 2", rowCounts(fillScreen(autoLayout("7", [1, 2, 3, 4, 5, 6, 7]))) === "2,2,3" && rowCounts(sevenTop) === "3,2,2")
+check("uneven rows only for counts that need them", unevenRows(5) && unevenRows(7) && !unevenRows(4) && !unevenRows(6) && !unevenRows(1))
+check("lock and unlock", setLocked(five, true).locked === true && setLocked(setLocked(five, true), false).locked === undefined && five.locked === undefined)
 check("4 cameras stay a 2x2 grid", fillScreen(autoLayout("x", [1, 2, 3, 4])).cols === 2 && autoLayout("x", [1, 2, 3, 4]).aspect === "16:9")
 
 // column and row sizes

@@ -186,6 +186,18 @@ Canvas {
             c.arc(w * 0.42, h * 0.42, w * 0.28, 0, Math.PI * 2)
             c.moveTo(w * 0.63, h * 0.63); c.lineTo(w - m, h - m)
             break
+        case "lock":
+        case "unlock":
+            c.rect(w * 0.2, h * 0.46, w * 0.6, h * 0.46)
+            if (kind === "lock") {
+                c.moveTo(w * 0.32, h * 0.46); c.lineTo(w * 0.32, h * 0.3)
+                c.arc(w / 2, h * 0.3, w * 0.18, Math.PI, 0)
+                c.lineTo(w * 0.68, h * 0.46)
+            } else {
+                c.moveTo(w * 0.32, h * 0.46); c.lineTo(w * 0.32, h * 0.3)
+                c.arc(w / 2, h * 0.3, w * 0.18, Math.PI, Math.PI * 1.85)
+            }
+            break
         case "exitfull":
             var e = w * 0.3
             c.moveTo(m + e, m); c.lineTo(m + e, m + e); c.lineTo(m, m + e)

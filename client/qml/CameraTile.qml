@@ -59,7 +59,8 @@ Rectangle {
 
     // Smart search: drag a box on the picture to look for motion only there.
     property bool selectingArea: false
-    property bool editable: true      // false: no moving, resizing or removing (video walls)
+    property bool editable: true      // false: no moving, resizing or removing (video walls, locked layouts)
+    property bool showSettings: true  // the camera settings button (not on video walls)
     property string searchCells: ""   // area being searched on this tile (hex), shown as an outline
     property string selectionText: "" // the timeline's selection ("" = none), offered for saving
     property int syncedCameras: 1     // cameras on the layout that play in step
@@ -293,7 +294,7 @@ Rectangle {
             }
             TileButton { icon: "info"; tip: "Stream information"; active: root.showInfo; onClicked: root.showInfo = !root.showInfo }
             TileButton { icon: "fullscreen"; tip: "Full screen"; onClicked: root.fullscreenRequested() }
-            TileButton { visible: Api.isAdmin && root.editable; icon: "settings"; tip: "Camera settings"; onClicked: root.settingsRequested() }
+            TileButton { visible: Api.isAdmin && root.showSettings; icon: "settings"; tip: "Camera settings"; onClicked: root.settingsRequested() }
             TileButton { visible: root.editable; icon: "close"; tip: "Remove from layout (Delete)"; hoverColor: "#c0ff4757"; onClicked: root.closeRequested() }
         }
     }
