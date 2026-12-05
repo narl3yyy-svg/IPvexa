@@ -9,7 +9,7 @@
 Continuous and motion recording · local AI person and vehicle detection · native desktop app · synced multi-camera playback · web and phone access
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.5.6-2fa8e0.svg)
+![Version](https://img.shields.io/badge/version-0.5.7-2fa8e0.svg)
 ![Linux](https://img.shields.io/badge/Linux-Ubuntu%20%7C%20Debian%20%7C%20Arch-informational?logo=linux&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey?logo=apple&logoColor=white)
 ![Go](https://img.shields.io/badge/server-Go-00ADD8?logo=go&logoColor=white)
